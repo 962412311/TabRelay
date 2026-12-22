@@ -2,7 +2,7 @@
 
 在另一台电脑的浏览器中打开共享地址，配对后即可实时查看 Mac 上的 Codex 窗口，点击按钮、输入中文或使用右键菜单。一次只共享一个窗口，只允许一个浏览器页面接入。
 
-**[下载 TabRelay 1.2.0](https://github.com/962412311/TabRelay/raw/refs/tags/v1.2.0/TabRelay-1.2.0-macOS-arm64.pkg)**　Apple 芯片 · macOS 15 及以上 · 免激活
+**[下载 TabRelay 1.2.1](https://github.com/962412311/TabRelay/raw/refs/tags/v1.2.1/TabRelay-1.2.1-macOS-arm64.pkg)**　Apple 芯片 · macOS 15 及以上 · 免激活
 
 **从 WindowRelay 升级**　先退出旧版，再安装并打开 TabRelay。原地址、配对和流量统计继续有效。若系统提示，请重新授权。
 
@@ -49,10 +49,10 @@ flowchart LR
 - **配对失效**　在 Mac 点 **生成配对码**。新配对会替换原浏览器的授权。
 - **黑屏或断连**　确认 Mac 已解锁、窗口未最小化、辅助功能和录屏权限已开启。关闭重复页面，切回 **H.264** 后点 **重连**。
 
-在下载目录运行 `shasum -a 256 TabRelay-1.2.0-macOS-arm64.pkg`，结果应为
+在下载目录运行 `shasum -a 256 TabRelay-1.2.1-macOS-arm64.pkg`，结果应为
 
 ```text
-21e5d6a245e49cd8091e0c3b7d1caeb6f7cf6016a0e1d7ab85858313361523eb
+0592d414be904342edac36b7735ccd25e77547851dca9288ee966d23a3495996
 ```
 
 </details>

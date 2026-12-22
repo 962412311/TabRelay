@@ -45,6 +45,15 @@ async function test(channel){
  })
  await page.goto('https://tabrelay.test')
  await page.waitForSelector('canvas').catch(async e=>{console.error(await page.locator('#message').textContent());throw e})
+ const checkBackground=async()=>{
+   const colors=await page.evaluate(()=>['html','body','#stage','#hud'].map(
+     selector=>getComputedStyle(document.querySelector(selector)).backgroundColor))
+   assert.deepEqual(colors,Array(4).fill('rgb(0, 0, 0)'))
+ }
+ await checkBackground()
+ await page.click('#toggleHud')
+ await checkBackground()
+ await page.click('#toggleHud')
  await page.click('canvas')
  const cdp=await page.context().newCDPSession(page)
  const compose=text=>cdp.send('Input.imeSetComposition',{text,selectionStart:text.length,selectionEnd:text.length})

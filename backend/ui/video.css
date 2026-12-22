@@ -1,9 +1,10 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-html,body{margin:0;height:100%;color:#f5f6f7;background:#0c0d10;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color-scheme:dark}
+html,body,#stage,#hud{background:#000000}
+html,body{margin:0;height:100%;color:#f5f6f7;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color-scheme:dark}
 body{height:100dvh;display:flex;flex-direction:column;overscroll-behavior:none}
 #identity,#actions,#vitals,#join{display:flex;align-items:center;gap:8px}
-header{flex:none;display:grid;grid-template-columns:auto 1fr auto auto auto;grid-template-areas:"identity stats vitals actions toggle" "details details details details details";align-items:center;column-gap:12px;white-space:nowrap;background:#191a1e;padding:max(9px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 9px max(12px,env(safe-area-inset-left));border-bottom:1px solid #303137;font-variant-numeric:tabular-nums}
+header{flex:none;display:grid;grid-template-columns:auto 1fr auto auto auto;grid-template-areas:"identity stats vitals actions toggle" "details details details details details";align-items:center;column-gap:12px;white-space:nowrap;padding:max(9px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 9px max(12px,env(safe-area-inset-left));border-bottom:1px solid #303137;font-variant-numeric:tabular-nums}
 /* Reserve only the main row. Expanded controls float over the same stage. */
 body.live{--top:max(4px,env(safe-area-inset-top));padding-top:calc(var(--top) + 43px)}
 .live header{position:absolute;inset:0 0 auto;z-index:5;padding-block:var(--top) 4px;max-height:100dvh;overflow-y:auto;overscroll-behavior:contain}
