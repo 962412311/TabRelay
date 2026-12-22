@@ -1,6 +1,6 @@
-# TabRelay · Codex 网页远控
+# TabRelay · 通过网页远程控制 Codex 窗口
 
-用 Chrome 或 Edge 远程操作 Mac 上的原生 Codex 窗口，无需浏览器插件。一次只共享一个窗口，只允许一个页面接入。
+在另一台电脑上用 Chrome 或 Edge 打开共享地址，就能看到 Mac 上的 Codex 实时画面，点击按钮、输入中文或使用右键菜单。一次只共享一个窗口，只允许一个浏览器页面接入。
 
 **[下载 TabRelay 1.2.0](https://github.com/962412311/TabRelay/raw/refs/tags/v1.2.0/TabRelay-1.2.0-macOS-arm64.pkg)**　Apple 芯片 · macOS 15 及以上 · 免激活
 
