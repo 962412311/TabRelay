@@ -1,0 +1,33 @@
+# Builds and development tools
+.DS_Store
+dist/
+archive/
+.build/
+.swiftpm/
+.tools/
+node_modules/
+*.dSYM/
+*.xcuserstate
+*.log
+*.test
+__pycache__/
+backend/windowrelay
+*.pkg
+# Only the current, verified installer is tracked at the repository root.
+!/WindowRelay-*-macOS-arm64.pkg
+
+# Machine-local files, browser pairing and signing material
+.env
+.env.*
+*.key
+*.pem
+*.p8
+*.p12
+*.pfx
+*.mobileprovision
+browser.json
+.wr-*
+.codex/
+.codex-lan/
+.auth/
+*.local

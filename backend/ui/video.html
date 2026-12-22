@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#151619">
+  <title>Codex 远控</title>
+  <link rel="manifest" href="/app.webmanifest">
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/video.css">
+  <link rel="stylesheet" href="/mac-cursor.css">
+  <script defer src="/device.js"></script>
+  <script defer src="/hevc.js"></script>
+  <script defer src="/video.js"></script>
+</head>
+<body>
+  <header id="hud">
+    <div id="identity">
+      <span id="state" role="status">未连接</span>
+    </div>
+    <div id="summary">
+      <span id="stats">
+        <span title="浏览器中视频可视区域的实际像素，不含留边">显示 <span id="displaySize">—</span></span>
+        <span title="Mac 发来的视频帧可见尺寸">传输 <span id="streamSize">—</span></span>
+      </span>
+      <div id="vitals">
+        <span title="浏览器到 Mac 服务的 WebSocket 往返时间">
+          <svg width="16" height="14" viewBox="0 0 16 14" aria-hidden="true"><path d="M1 7h3l2-5 4 10 2-5h3"/></svg>
+          <span id="rtt">—</span> ms
+        </span>
+        <span title="每秒绘制的新视频帧数，静止时可能为 0"><span id="fps">—</span> FPS</span>
+      </div>
+    </div>
+    <div id="actions">
+      <select id="codec" aria-label="视频编码" title="切换视频编码">
+        <option value="h264">H.264</option>
+        <option value="h265">H.265</option>
+      </select>
+      <select id="scale" disabled aria-label="画面缩放">
+        <option value="fit">适应</option>
+        <option value="width">适宽</option>
+        <option value="1">100%</option>
+        <option value="1.25">125%</option>
+        <option value="1.5">150%</option>
+        <option value="2">200%</option>
+      </select>
+      <button id="control" aria-pressed="false" disabled>接管</button>
+      <button id="stop" disabled>断开</button>
+    </div>
+    <button id="toggleHud" aria-controls="details actions stats" aria-expanded="true" aria-label="收起控制栏" title="收起控制栏">
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 10 5-5 5 5"/></svg>
+    </button>
+    <div id="details">
+      <dl id="quality" aria-label="实时连接信息">
+        <div title="视频数据接收速率，不含网络协议开销"><dt>码率</dt><dd id="bitrate">—</dd></div>
+        <div title="相邻两次往返延迟之差的滚动平均"><dt>延迟抖动</dt><dd id="jitter">—</dd></div>
+        <div title="从收到视频到解码输出的平均耗时，含排队"><dt>解码</dt><dd id="decode">—</dd></div>
+        <div title="从操作到绘制随后收到的首帧，不能确认该帧已包含操作结果"><dt>操作后首帧</dt><dd id="response">—</dd></div>
+        <div title="已绘制帧数 / 已接收帧数"><dt>绘制 / 收到</dt><dd id="frames">—</dd></div>
+        <div title="已收到的视频序号中缺失的帧，不含 Mac 编码前跳过的采集帧"><dt>视频缺帧</dt><dd id="missing">—</dd></div>
+        <div title="本次连接中往返超过 2 秒的心跳比例，包含迟到的回复"><dt>心跳超时</dt><dd id="timeouts">—</dd></div>
+        <div title="WSS 通过 TCP 传输，浏览器无法测量底层网络丢包率"><dt>网络丢包率</dt><dd>不可测</dd></div>
+      </dl>
+      <dl id="traffic" aria-label="视频连接流量" title="按浏览器收发的 WebSocket 消息字节统计，含控制与心跳，不含协议开销。累计值保存在当前浏览器。">
+        <div><dt>实时下行</dt><dd id="downRate">—</dd></div>
+        <div><dt>实时上行</dt><dd id="upRate">—</dd></div>
+        <div><dt>累计下行</dt><dd id="downTotal">—</dd></div>
+        <div><dt>累计上行</dt><dd id="upTotal">—</dd></div>
+        <div id="trafficSummary">
+          <dt id="totalLabel">累计流量</dt>
+          <dd id="trafficTotal">—</dd>
+          <dd><button type="button" id="resetTraffic" title="清零本浏览器的累计上下行流量" aria-label="清零累计流量">清零</button></dd>
+        </div>
+      </dl>
+    </div>
+  </header>
+  <main id="stage">
+    <section id="notice">
+      <p id="message" role="status">正在连接 Mac…</p>
+      <form id="join" hidden>
+        <input id="code" aria-label="配对码" placeholder="一次性配对码" maxlength="20" autocomplete="off" spellcheck="false" required>
+        <button type="submit">配对</button>
+      </form>
+    </section>
+    <div id="surface" hidden>
+      <canvas tabindex="0" aria-label="远程 Codex 窗口"></canvas>
+      <span id="cursor" hidden aria-hidden="true"></span>
+    </div>
+  </main>
+  <textarea id="ime" tabindex="-1" rows="1" wrap="off" disabled aria-label="向已点选的远程输入框键入" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+</body>
+</html>
