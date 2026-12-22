@@ -90,7 +90,7 @@ func certificate(dir string, ips []net.IP) (tls.Certificate, string, error) {
 		if e != nil {
 			return cert, "", e
 		}
-		info := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "WindowRelay"}, IPAddresses: ips,
+		info := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "TabRelay"}, IPAddresses: ips,
 			NotBefore: now.Add(-5 * time.Minute), NotAfter: now.Add(365 * 24 * time.Hour),
 			KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 		der, e := x509.CreateCertificate(rand.Reader, info, info, &key.PublicKey, key)

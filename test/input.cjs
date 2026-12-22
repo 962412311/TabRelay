@@ -43,7 +43,7 @@ async function test(channel){
      decode(){const c=new OffscreenCanvas(1300,900);c.getContext("2d").fillRect(0,0,1300,900);this.emit(new VideoFrame(c,{timestamp:1}))}
    }
  })
- await page.goto('https://windowrelay.test')
+ await page.goto('https://tabrelay.test')
  await page.waitForSelector('canvas').catch(async e=>{console.error(await page.locator('#message').textContent());throw e})
  await page.click('canvas')
  const cdp=await page.context().newCDPSession(page)

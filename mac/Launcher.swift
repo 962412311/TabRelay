@@ -27,10 +27,10 @@ final class Page: NSView {
       item.submenu = sub
     }
     add(
-      "WindowRelay",
+      "TabRelay",
       [
-        ("隐藏 WindowRelay", #selector(NSApplication.hide(_:)), "h"),
-        ("退出 WindowRelay", #selector(NSApplication.terminate(_:)), "q"),
+        ("隐藏 TabRelay", #selector(NSApplication.hide(_:)), "h"),
+        ("退出 TabRelay", #selector(NSApplication.terminate(_:)), "q"),
       ])
     add(
       "编辑",
@@ -46,7 +46,7 @@ final class Page: NSView {
         ("关闭", #selector(NSWindow.performClose(_:)), "w"),
       ])
     NSApp.mainMenu = menu
-    window.title = "WindowRelay"
+    window.title = "TabRelay · Codex 网页远控"
     window.isReleasedWhenClosed = false
     window.contentView = body
     window.center()
@@ -201,12 +201,12 @@ final class Page: NSView {
       feedback.stringValue = text
     }
     guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
-      warn("请先在辅助功能设置中允许 WindowRelay 控制 Codex 窗口，然后重新启动应用。")
+      warn("请先在辅助功能设置中允许 TabRelay 控制 Codex 窗口，然后重新启动应用。")
       accessibility()
       return
     }
     guard CGPreflightScreenCaptureAccess() else {
-      warn("请在录屏设置中允许 WindowRelay 录制窗口，然后重新启动应用。")
+      warn("请在录屏设置中允许 TabRelay 录制窗口，然后重新启动应用。")
       recording()
       return
     }
@@ -222,7 +222,7 @@ final class Page: NSView {
     p.standardOutput = stdout
     p.standardError = FileHandle.nullDevice
     do { try p.run() } catch {
-      warn("无法启动共享组件，请重新安装 WindowRelay。")
+      warn("无法启动共享组件，请重新安装 TabRelay。")
       return
     }
     errorMessage = ""

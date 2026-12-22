@@ -28,6 +28,10 @@ async function smoke(channel) {
   page=await context.newPage()
   page.setDefaultTimeout(14000)
   await page.addInitScript(()=>{
+    // Exercise the pre-rename preference keys in this fresh browser profile.
+    if (!localStorage.getItem('windowrelay.traffic')) {
+      localStorage.setItem('windowrelay.traffic', JSON.stringify({down:1e9,up:2e9}))
+    }
     const send=WebSocket.prototype.send
     WebSocket.prototype.send=function(str){
       if(!['ack','ping'].includes(JSON.parse(str).op))throw Error('unexpected input')
@@ -35,6 +39,10 @@ async function smoke(channel) {
     }
   })
   await page.goto(url)
+  assert.equal(await page.title(),'TabRelay · Codex 网页远控')
+  const manifest=await page.evaluate(async()=> (await fetch('/app.webmanifest')).json())
+  assert.equal(manifest.short_name,'TabRelay')
+  assert.equal(manifest.name,await page.title())
   await page.waitForSelector('#code')
   await page.locator('#code').fill('000000000000')
   await page.locator('#join button').click()
@@ -60,7 +68,10 @@ async function smoke(channel) {
   assert.deepEqual(await ready('h265'),res)
   await page.reload()
   assert.deepEqual(await ready('h265'),res)
-  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('windowrelay.traffic'))?.down>0)
+  await page.waitForFunction(()=>{
+    const saved=JSON.parse(localStorage.getItem('windowrelay.traffic'))
+    return saved?.down>1e9 && saved.up>2e9
+  })
   await page.locator('#stop').click()
   await page.waitForTimeout(700)
   await context.clearCookies()

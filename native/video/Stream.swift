@@ -11,7 +11,7 @@ func fail(_ error: Error) -> Never {
 // One serial producer, one outstanding encode. Keep only the newest raw
 // image when the viewer is slow. Never drop a reference frame after encoding.
 final class Stream: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Sendable {
-  let queue = DispatchQueue(label: "WindowRelay.capture", qos: .userInteractive)
+  let queue = DispatchQueue(label: "TabRelay.capture", qos: .userInteractive)
   let encoder: Encoder
   var latest: CVPixelBuffer?
   var busy = false
@@ -98,7 +98,7 @@ final class Stream: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Senda
       if args[1] == "--check", args.count == 3 {
         let target = try Target(pid: pid, expected: nil)
         if !CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess() {
-          throw Failure("请在系统设置 → 隐私与安全 → 录屏与系统录音中允许 WindowRelay 录屏，重新启动应用后再试。")
+          throw Failure("请在系统设置 → 隐私与安全 → 录屏与系统录音中允许 TabRelay 录屏，重新启动应用后再试。")
         }
         print(target.pointer.window)
         return
@@ -160,7 +160,7 @@ final class Stream: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Senda
       try capture.addStreamOutput(output, type: .screen, sampleHandlerQueue: output.queue)
       _ = try target.validate()
       try await capture.startCapture()
-      let input = DispatchQueue(label: "WindowRelay.commands", qos: .userInteractive)
+      let input = DispatchQueue(label: "TabRelay.commands", qos: .userInteractive)
       let timer = DispatchSource.makeTimerSource(queue: input)
       timer.schedule(deadline: .now(), repeating: .milliseconds(500))
       timer.setEventHandler {

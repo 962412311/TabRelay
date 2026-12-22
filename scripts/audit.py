@@ -12,27 +12,33 @@ if not __debug__:
 package = Path(sys.argv[1]).resolve()
 source = Path(__file__).resolve().parents[1]
 expected = {
-    'Info.plist', 'MacOS/Capture', 'MacOS/WindowRelay', 'MacOS/Relay',
-    'Resources/WindowRelay-LICENSE.txt', 'Resources/Go-LICENSE.txt', 'Resources/WebSocket-LICENSE.txt',
-    'Resources/WindowRelay.icns', '_CodeSignature/CodeResources'
+    'Info.plist', 'MacOS/Capture', 'MacOS/TabRelay', 'MacOS/Relay',
+    'Resources/TabRelay-LICENSE.txt', 'Resources/Go-LICENSE.txt', 'Resources/WebSocket-LICENSE.txt',
+    'Resources/TabRelay.icns', '_CodeSignature/CodeResources'
 }
-with tempfile.TemporaryDirectory(prefix='windowrelay-audit-') as work:
+with tempfile.TemporaryDirectory(prefix='tabrelay-audit-') as work:
     expanded = Path(work) / 'expanded'
     subprocess.run(['pkgutil', '--expand-full', package, expanded], check=True)
     component = expanded / 'App.pkg'
-    app = component / 'Payload/WindowRelay.app'
+    app = component / 'Payload/TabRelay.app'
     info = ET.parse(component / 'PackageInfo').getroot()
     assert info.get('install-location') == '/Applications'
     assert info.get('relocatable') == 'false'
     assert not info.findall('.//scripts')
     contents = app / 'Contents'
-    version = plistlib.loads((contents / 'Info.plist').read_bytes())['CFBundleShortVersionString']
+    plist = plistlib.loads((contents / 'Info.plist').read_bytes())
+    version = plist['CFBundleShortVersionString']
+    assert plist['CFBundleName'] == plist['CFBundleDisplayName'] == plist['CFBundleExecutable'] == 'TabRelay'
+    assert plist['CFBundleIdentifier'] == 'io.windowrelay.mac'
+    assert info.get('identifier') == 'io.windowrelay.mac.pkg'
+    assert ET.parse(expanded / 'Distribution').findtext('title') == 'TabRelay'
+    assert package.name == f'TabRelay-{version}-macOS-arm64.pkg'
     assert version == info.get('version') == ET.parse(expanded / 'Distribution').find('.//pkg-ref[@version]').get('version')
-    assert (contents / 'Resources/WindowRelay-LICENSE.txt').read_bytes() == (source / 'LICENSE').read_bytes()
+    assert (contents / 'Resources/TabRelay-LICENSE.txt').read_bytes() == (source / 'LICENSE').read_bytes()
     paths = {p.relative_to(expanded).as_posix() for p in expanded.rglob('*') if p.is_file()}
     assert not any(p.is_symlink() for p in expanded.rglob('*'))
     assert paths == {'App.pkg/Bom','App.pkg/PackageInfo','Distribution'} | {
-        'App.pkg/Payload/WindowRelay.app/Contents/' + name for name in expected
+        'App.pkg/Payload/TabRelay.app/Contents/' + name for name in expected
     }, 'unexpected files'
     subprocess.run(['codesign', '--verify', '--deep', '--strict', app], check=True)
     forbidden = [

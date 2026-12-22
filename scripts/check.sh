@@ -7,15 +7,15 @@ if [[ $# -gt 1 || ( $# -eq 1 && "$1" != --live ) ]]; then
   exit 2
 fi
 umask 077
-work="$(mktemp -d "${TMPDIR:-/tmp}/windowrelay-qa.XXXXXXXX")"
+work="$(mktemp -d "${TMPDIR:-/tmp}/tabrelay-qa.XXXXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 export QA_ROOT="$work"
 version="$(plutil -extract CFBundleShortVersionString raw mac/Info.plist)"
-pkg="dist/WindowRelay-$version-macOS-arm64.pkg"
+pkg="dist/TabRelay-$version-macOS-arm64.pkg"
 (cd backend && go test -race -count=1 ./... && go vet ./...)
 python3 scripts/audit.py "$pkg"
 pkgutil --expand-full "$pkg" "$work/expanded"
-bin="$work/expanded/App.pkg/Payload/WindowRelay.app/Contents/MacOS"
+bin="$work/expanded/App.pkg/Payload/TabRelay.app/Contents/MacOS"
 compile() {
   xcrun swiftc -module-cache-path "$work/modules" "$@"
 }

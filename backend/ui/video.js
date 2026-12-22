@@ -363,14 +363,14 @@
         const res=await post('/api/video')
         if (serial!==epoch) return
         if (res.status===401) {
-          stop('请在 Mac 上打开 WindowRelay，输入一次性配对码。')
+          stop('请输入 Mac 上 TabRelay 显示的一次性配对码。')
           $('join').hidden=false
           $('code').focus()
           return
         }
         const status=await res.json()
         if (serial!==epoch) return
-        if (!status.enabled) return error('请在 Mac 打开 WindowRelay 并开始共享，然后点右上角重连。')
+        if (!status.enabled) return error('请在 Mac 上打开 TabRelay 并开始共享，然后点右上角重连。')
         if (!status.busy) {
           // A running service can still be serving this page from disk
           // before it has reloaded its input allowlist.

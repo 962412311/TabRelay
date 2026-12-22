@@ -1,6 +1,6 @@
 import AppKit
 
-@main struct WindowRelay {
+@main struct TabRelay {
   @MainActor static func main() {
     umask(0o077)
     signal(SIGPIPE, SIG_IGN)

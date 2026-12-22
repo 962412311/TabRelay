@@ -101,7 +101,7 @@ func (s *server) target(ctx context.Context) error {
 	}
 	s.window = number("--check", s.pid)
 	if s.window == "" {
-		return errors.New("请检查 WindowRelay 的辅助功能和录屏权限，确保 Codex 只有一个未最小化的窗口，再重启 WindowRelay。")
+		return errors.New("请检查 TabRelay 的辅助功能和录屏权限，确保 Codex 只有一个未最小化的窗口，再重启 TabRelay。")
 	}
 	s.cursor, _ = exec.CommandContext(ctx, s.capture, "--cursor").Output()
 	return nil
@@ -111,8 +111,9 @@ func dataDirectory() (string, error) {
 	if err != nil || !filepath.IsAbs(home) {
 		return "", errors.New("找不到当前用户的主目录。")
 	}
+	// Keep the original path so upgrades reuse the existing browser pairing and TLS identity.
 	dir := filepath.Join(home, "Library", "Application Support", "WindowRelay")
-	invalid := errors.New("无法使用 WindowRelay 数据目录，请检查所有者和访问权限。")
+	invalid := errors.New("无法使用应用数据目录，请检查所有者和访问权限。")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", invalid
 	}

@@ -126,7 +126,7 @@ final class Target: @unchecked Sendable {
   }
   init(pid: pid_t, expected: CGWindowID?) throws {
     guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
-      throw Failure("请在系统设置 → 隐私与安全 → 无障碍中允许 WindowRelay，然后重新启动应用。")
+      throw Failure("请在系统设置 → 隐私与安全 → 无障碍中允许 TabRelay，然后重新启动应用。")
     }
     guard let getID, setPoint != nil else { throw Failure("此 macOS 缺少窗口定向事件支持") }
     guard let running = try Self.locate(), running.processIdentifier == pid else { throw Self.invalid }

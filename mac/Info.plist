@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleExecutable</key><string>WindowRelay</string>
-  <key>CFBundleDisplayName</key><string>WindowRelay</string>
-  <key>CFBundleName</key><string>WindowRelay</string>
+  <key>CFBundleExecutable</key><string>TabRelay</string>
+  <key>CFBundleDisplayName</key><string>TabRelay</string>
+  <key>CFBundleName</key><string>TabRelay</string>
   <key>CFBundleIdentifier</key><string>io.windowrelay.mac</string>
-  <key>CFBundleIconFile</key><string>WindowRelay</string>
+  <key>CFBundleIconFile</key><string>TabRelay</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>4</string>
-  <key>CFBundleShortVersionString</key><string>1.1.1</string>
+  <key>CFBundleVersion</key><string>5</string>
+  <key>CFBundleShortVersionString</key><string>1.2.0</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSMultipleInstancesProhibited</key><true/>
   <key>NSHighResolutionCapable</key><true/>

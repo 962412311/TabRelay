@@ -1,4 +1,4 @@
-module windowrelay
+module tabrelay
 
 go 1.25
 

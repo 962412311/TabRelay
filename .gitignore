@@ -11,10 +11,10 @@ node_modules/
 *.log
 *.test
 __pycache__/
-backend/windowrelay
+backend/tabrelay
 *.pkg
 # Only the current, verified installer is tracked at the repository root.
-!/WindowRelay-*-macOS-arm64.pkg
+!/TabRelay-*-macOS-arm64.pkg
 
 # Machine-local files, browser pairing and signing material
 .env

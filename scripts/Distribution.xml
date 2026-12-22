@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <installer-gui-script minSpecVersion="2">
-  <title>WindowRelay</title>
+  <title>TabRelay</title>
   <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
   <domains enable_localSystem="true" enable_currentUserHome="false" enable_anywhere="false"/>
   <volume-check><allowed-os-versions><os-version min="15.0"/></allowed-os-versions></volume-check>
   <choices-outline><line choice="app"/></choices-outline>
-  <choice id="app" visible="false" title="WindowRelay">
+  <choice id="app" visible="false" title="TabRelay">
     <pkg-ref id="io.windowrelay.mac.pkg"/>
   </choice>
-  <pkg-ref id="io.windowrelay.mac.pkg" version="1.1.1" onConclusion="none">App.pkg</pkg-ref>
+  <pkg-ref id="io.windowrelay.mac.pkg" version="1.2.0" onConclusion="none">App.pkg</pkg-ref>
 </installer-gui-script>
