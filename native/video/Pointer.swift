@@ -276,32 +276,60 @@ final class Target: @unchecked Sendable {
     default: throw Failure("无效的选区操作")
     }
   }
+  // Chromium can initially expose only a window-sized scroll area. Enabling
+  // accessibility is asynchronous, including when the AX call times out.
+  private var lastAXRequest = -Double.infinity
+  func prepareAccessibility() {
+    guard CACurrentMediaTime() - lastAXRequest > 3 else { return }
+    lastAXRequest = CACurrentMediaTime()
+    for name in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
+      _ = AXUIElementSetAttributeValue(root, name as CFString, kCFBooleanTrue)
+    }
+  }
+  private var pendingClick: (point: CGPoint, time: Double)?
   private func rememberClick(at point: CGPoint, before: AXUIElement?) {
     clickedEditor = nil
-    guard let before else { return }
+    pendingClick = nil
+    if before == nil, element(root, "AXFocusedUIElement") == nil { prepareAccessibility() }
     // Allow the real click to place its caret first. Never replay the click.
     Thread.sleep(forTimeInterval: 0.018)
-    guard let current = editor(at: point), CFEqual(current, before) else { return }
+    guard let current = editor(at: point) else {
+      pendingClick = (point, CACurrentMediaTime())
+      return
+    }
+    if let before, !CFEqual(current, before) { return }
     if isFrontWindow(), attribute(current, "AXFocused") as? Bool != true {
       _ = AXUIElementSetAttributeValue(current, "AXFocused" as CFString, kCFBooleanTrue)
     }
     clickedEditor = current
   }
   private func focusedEditor() throws -> AXUIElement {
-    for _ in 0..<5 {
+    for attempt in 0..<(pendingClick == nil ? 5 : 40) {
       if let active = element(root, "AXFocusedWindow"), !CFEqual(active, window) {
         throw Self.noFocus
       }
       if let current = element(root, "AXFocusedUIElement"), editable(current),
         attribute(current, "AXFocused") as? Bool == true
       {
-        guard clickedEditor == nil || CFEqual(clickedEditor, current) else { throw Self.noFocus }
+        if let previous = clickedEditor, !CFEqual(previous, current), editable(previous) {
+          throw Self.noFocus
+        }
+        pendingClick = nil
         return current
       }
       if let clickedEditor, editable(clickedEditor),
         attribute(clickedEditor, "AXFocused") as? Bool == true
       {
         return clickedEditor
+      }
+      if let pending = pendingClick {
+        if CACurrentMediaTime() - pending.time > 3 { pendingClick = nil; break }
+        if attempt == 0 { prepareAccessibility() }
+        if let resolved = editor(at: pending.point), attribute(resolved, "AXFocused") as? Bool == true {
+          pendingClick = nil
+          clickedEditor = resolved
+          return resolved
+        }
       }
       Thread.sleep(forTimeInterval: 0.012)
     }
@@ -608,6 +636,7 @@ final class Target: @unchecked Sendable {
       else { throw Self.invalid }
       try pointer.event(.scrollWheel, at: point, bounds: rect, dx: dx, dy: dy).postToPid(pid)
     case "click", "rightClick":
+      pendingClick = nil
       let secondary = cmd.op == "rightClick"
       let location = CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height)
       let before = secondary ? nil : editor(at: location)

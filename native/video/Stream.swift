@@ -114,6 +114,7 @@ final class Stream: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Senda
         throw Failure("无法连接 Mac 显示会话，请检查登录和显示器状态。")
       }
       let target = try Target(pid: pid, expected: id)
+      target.prepareAccessibility()
       let content = try await SCShareableContent.excludingDesktopWindows(
         true, onScreenWindowsOnly: false)
       guard

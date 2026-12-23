@@ -12,7 +12,7 @@ cd TabRelay
 npm install --prefix .tools --no-save --no-package-lock --ignore-scripts @esbuild/darwin-arm64@0.28.1
 export ESBUILD="$PWD/.tools/node_modules/@esbuild/darwin-arm64/bin/esbuild"
 bash scripts/build.sh
-python3 scripts/audit.py dist/TabRelay-1.2.1-macOS-arm64.pkg
+python3 scripts/audit.py dist/TabRelay-1.2.2-macOS-arm64.pkg
 ```
 
 首次构建需要下载 Go 模块。构建脚本会校验依赖，运行 Go 测试，把网页嵌进 Relay，编译三个原生可执行文件，对应用做本地临时签名，最后在 `dist/` 生成安装包。整个过程无需设备 ID、授权文件、私钥或开发者证书。安装包未使用 Developer ID 签名或公证。本地重建的时间戳和签名可能不同，[README 中的校验值](README.md)仅对应仓库根目录的发布包。
