@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"github.com/gorilla/websocket"
@@ -17,17 +18,22 @@ import (
 )
 
 type command struct {
-	Menu  uint32   `json:"menu,omitempty"`
-	Index *int     `json:"index,omitempty"`
-	Op    string   `json:"op"`
-	Frame uint32   `json:"frame"`
-	X     *float64 `json:"x,omitempty"`
-	Y     *float64 `json:"y,omitempty"`
-	DX    *int32   `json:"dx,omitempty"`
-	DY    *int32   `json:"dy,omitempty"`
-	Key   string   `json:"key,omitempty"`
-	Phase string   `json:"phase,omitempty"`
-	Text  string   `json:"text,omitempty"`
+	Filename string   `json:"filename,omitempty"`
+	Limit    int      `json:"limit,omitempty"`
+	Clip     uint32   `json:"clip,omitempty"`
+	Offset   *int     `json:"offset,omitempty"`
+	Total    int      `json:"total,omitempty"`
+	Menu     uint32   `json:"menu,omitempty"`
+	Index    *int     `json:"index,omitempty"`
+	Op       string   `json:"op"`
+	Frame    uint32   `json:"frame"`
+	X        *float64 `json:"x,omitempty"`
+	Y        *float64 `json:"y,omitempty"`
+	DX       *int32   `json:"dx,omitempty"`
+	DY       *int32   `json:"dy,omitempty"`
+	Key      string   `json:"key,omitempty"`
+	Phase    string   `json:"phase,omitempty"`
+	Text     string   `json:"text,omitempty"`
 }
 
 func (c command) accepted(seen, sent uint32) bool {
@@ -41,6 +47,18 @@ func (c command) accepted(seen, sent uint32) bool {
 		return false
 	}
 	switch c.Op {
+	case "copy":
+		return c.Clip != 0
+	case "paste":
+		if c.Clip == 0 || c.Offset == nil || *c.Offset < 0 || c.Total <= *c.Offset || c.Total > 20<<20 || c.Limit < 0 || c.Limit > 20<<20 ||
+			(c.Key == "file") != (c.Filename != "") || len(c.Filename) > 255 || strings.ContainsAny(c.Filename, "/\\:") ||
+			strings.IndexFunc(c.Filename, unicode.IsControl) >= 0 || c.Filename == "." || c.Filename == ".." ||
+			(c.Key != "image" && c.Key != "file" && (c.Key != "text" || c.Total > 1<<20)) || len(c.Text) == 0 || len(c.Text) > 49152 ||
+			strings.ContainsAny(c.Text, "\r\n") {
+			return false
+		}
+		part, err := base64.StdEncoding.Strict().DecodeString(c.Text)
+		return err == nil && len(part) > 0 && len(part) <= c.Total-*c.Offset
 	case "menu":
 		return c.Menu != 0 && c.Index != nil && *c.Index >= -1 && *c.Index < 48
 	case "text":
@@ -100,7 +118,7 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request, codec string) {
 	s.publish()
 	s.Unlock()
 	// busy grants this stream exclusive access to the target IDs.
-	ws.SetReadLimit(8192)
+	ws.SetReadLimit(52 << 10)
 	// While Codex is unavailable, accept only heartbeats. Never buffer input.
 	multi := strings.HasPrefix(codec, "multi/")
 	for s.target(r.Context(), multi) != nil {
@@ -162,7 +180,7 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request, codec string) {
 				return
 			}
 			size := binary.BigEndian.Uint32(header[:])
-			if size < 6 || size > 8<<20 {
+			if size < 6 || size > (20<<20)+265 {
 				return
 			}
 			if cap(buffer) < int(size) {
@@ -172,7 +190,14 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request, codec string) {
 			if _, err := io.ReadFull(out, frame); err != nil {
 				return
 			}
-			if frame[0] == 3 {
+			if len(frame) > 8<<20 && frame[0] != 5 {
+				return
+			}
+			if frame[0] == 5 {
+				if len(frame) > (20<<20)+265 {
+					return
+				}
+			} else if frame[0] == 3 {
 				if len(frame) > 65536 {
 					return
 				}
@@ -193,7 +218,7 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request, codec string) {
 		deadline.Stop()
 	}()
 	var seen uint32
-	start, budget := time.Now(), 240
+	start, budget, chunks := time.Now(), 240, 768
 	enc := json.NewEncoder(in)
 	enc.SetEscapeHTML(false)
 	for {
@@ -204,14 +229,18 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request, codec string) {
 		}
 		if time.Since(start) >= time.Second {
 			start = time.Now()
-			budget = 240
-		}
-		budget--
-		if budget < 0 {
-			return
+			budget, chunks = 240, 768
 		}
 		var c command
-		if json.Unmarshal(data, &c) != nil {
+		if json.Unmarshal(data, &c) != nil || (len(data) > 8192 && c.Op != "paste") {
+			return
+		}
+		if c.Op == "paste" {
+			chunks--
+		} else {
+			budget--
+		}
+		if budget < 0 || chunks < 0 {
 			return
 		}
 		if c.Op == "ping" {

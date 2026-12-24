@@ -77,7 +77,7 @@
   }
 
   // At most twice per second reduce the source to a coarse luminance grid.
-  // Never read back the full displayed canvas or retain an image between frames.
+  // The contrast probe reads only this grid, never the full frame.
   const sample=document.createElement('canvas')
   sample.width=24
   sample.height=16
@@ -495,6 +495,80 @@
   if ('devicePixelContentBoxSize' in ResizeObserverEntry.prototype)
     surfaceObserver.observe(surface,{box:'device-pixel-content-box'})
   else surfaceObserver.observe(surface)
+  // One zoom choice per Codex tab. Keep scroll offsets separate for the
+  // editor and each level of the native picker, even if EOF arrives first.
+  const views=new Map()
+  const layer=w=>w.nameField?'folder':w.panel?'picker':'editor'
+  function saveView() {
+    if (!frame || !captured || !windows.some(w=>w.key===captured.key)) return
+    const view=views.get(captured.key) || {}
+    view.mode=$('scale').value
+    view[layer(captured)]={mode:view.mode,x:stage.scrollLeft,y:stage.scrollTop}
+    if (!captured.panel) {
+      view.width=captured.width
+      view.height=captured.height
+      view.density=canvas.width/captured.width
+    }
+    views.set(captured.key,view)
+  }
+  // Keep the previous layer visible through an in-tab handoff. These
+  // noninteractive canvases live only for this tab and never leave memory.
+  const stills=[]
+  const depth=w=>w.nameField?2:w.panel?1:0
+  let holdTimer
+  function releaseStills(from=0) {
+    clearTimeout(holdTimer)
+    while (stills.length && stills.at(-1).depth>=from) {
+      const {image}=stills.pop()
+      image.remove()
+      image.width=image.height=1
+    }
+  }
+  function endHold() {
+    releaseStills()
+    if (frame) return
+    $('notice').hidden=false
+    if (idle) {
+      selected=null
+      switching=false
+      document.body.classList.remove('live')
+      renderWindows()
+    }
+  }
+  function holdPicture(key) {
+    if (!key || !windows.some(w=>w.key===key) || (captured && captured.key!==key) ||
+        (stills.length && stills[0].key!==key)) return releaseStills()
+    if (frame && captured) {
+      releaseStills(depth(captured))
+      const image=document.createElement('canvas')
+      // Limit memory even for two retina windows and a nested sheet.
+      const factor=Math.min(1,2048/Math.max(canvas.width,canvas.height))
+      image.width=Math.max(1,Math.round(canvas.width*factor))
+      image.height=Math.max(1,Math.round(canvas.height*factor))
+      const ctx=image.getContext('2d',{alpha:false})
+      if (!ctx) return releaseStills()
+      ctx.drawImage(canvas,0,0,image.width,image.height)
+      const box=canvas.getBoundingClientRect()
+      image.className='still'
+      image.setAttribute('aria-hidden','true')
+      Object.assign(image.style,{left:box.left+'px',top:box.top+'px',width:box.width+'px',height:box.height+'px'})
+      stage.append(image)
+      stills.push({key,depth:depth(captured),image,width:captured.width,height:captured.height,
+        x:stage.scrollLeft/box.width,y:stage.scrollTop/box.height})
+    }
+    clearTimeout(holdTimer)
+    if (stills.length) holdTimer=setTimeout(endHold,1800)
+  }
+  function positionStills(scale) {
+    const sw=stage.clientWidth, sh=stage.clientHeight
+    const origin=(space,size,offset)=>size<=space?(space-size)/2:-Math.min(size-space,offset*size)
+    for (const item of stills) {
+      const w=Math.floor(item.width*scale), h=Math.floor(item.height*scale)
+      Object.assign(item.image.style,{width:w+'px',height:h+'px',
+        left:origin(sw,w,item.x)+'px',top:origin(sh,h,item.y)+'px'})
+      item.image.classList.add('dim')
+    }
+  }
   function resize() {
     if (!frame) return
     finishSelection()
@@ -502,11 +576,25 @@
     // Hide the old scrollbars before measuring. In particular, a previous
     // 200% session must not narrow the viewport for the next codec.
     stage.classList.toggle('fit',mode==='fit')
-    const fitWidth=stage.clientWidth/canvas.width
-    const ratio=mode==='fit' ? Math.min(fitWidth,stage.clientHeight/canvas.height) :
-      mode==='width' ? fitWidth : Number(mode)
-    surface.style.width=Math.max(1,Math.floor(canvas.width*ratio))+'px'
-    surface.style.height=Math.max(1,Math.floor(canvas.height*ratio))+'px'
+    // Sheets are separate streams. Scale their Mac points against the
+    // editor, independent of the sheet's backing pixels or validation text.
+    const panel=captured?.panel && captured
+    const view=panel && views.get(panel.key)
+    const parentWidth=panel && (panel.parentWidth || view?.width)
+    const parentHeight=panel && (panel.parentHeight || view?.height)
+    const relative=parentWidth>0 && parentHeight>0
+    const width=relative ? panel.width : canvas.width
+    const height=relative ? panel.height : panel?.nameField ? width*panel.height/panel.width : canvas.height
+    const fitWidth=stage.clientWidth/(relative ? parentWidth : width)
+    const fitHeight=stage.clientHeight/(relative ? parentHeight : height)
+    const density=relative ? view?.density || canvas.width/width : 1
+    const ratio=mode==='fit' ? Math.min(fitWidth,fitHeight) :
+      mode==='width' ? fitWidth : Number(mode)*density
+    surface.style.width=Math.max(1,Math.floor(width*ratio))+'px'
+    surface.style.height=Math.max(1,Math.floor(height*ratio))+'px'
+    if (relative && mode==='fit' && (width*ratio>stage.clientWidth+0.5 || height*ratio>stage.clientHeight+0.5))
+      stage.classList.remove('fit')
+    if (stills.length && relative) positionStills(ratio)
     if (mode==='fit') stage.scrollTo(0,0)
     hideCursor()
     pointer=motion=scroll=null
@@ -536,7 +624,15 @@
     if (!e && touchScreen.matches) return
     if (!inputReady || document.hidden || picker.open || closeDialog.open || menuID) return
     if (e) {
-      ime.inputMode=e.pointerType==='touch'?'none':'text'
+      const touch=e.pointerType==='touch' || (!e.pointerType && touchScreen.matches)
+      let keyboard=!touch
+      if (touch && captured?.nameField) {
+        const [x,y,w,h]=captured.nameField, box=canvas.getBoundingClientRect()
+        const u=(e.clientX-box.left)/box.width, v=(e.clientY-box.top)/box.height
+        keyboard=u>=x && u<=x+w && v>=y && v<=y+h
+        if (!keyboard) { ime.blur();return }
+      }
+      ime.inputMode=keyboard?'text':'none'
       ime.style.left=clamp(e.clientX-8,Math.max(0,innerWidth-ime.offsetWidth))+'px'
       ime.style.top=clamp(e.clientY-16,Math.max(0,innerHeight-ime.offsetHeight))+'px'
     }
@@ -584,7 +680,7 @@
   function askClose(key,name) {
     if (!inputReady || creating || switching || closing || closeDialog.open) return
     const target=windows.find(w=>w.key===key)
-    if (!target) return
+    if (!target || target.panel) return
     confirming=target
     showHud(true)
     $('closeName').textContent=name
@@ -626,9 +722,9 @@
   }
   function syncCreate() {
     for (const b of $('tabs').querySelectorAll('.closeTab'))
-      b.disabled=!inputReady || switching || creating || !!closing
+      b.disabled=busyClip() || !inputReady || switching || creating || !!closing || b.dataset.panel==='true'
 
-    $('createWindow').disabled=!multi || switching || creating || !!closing || !!createCooldown || !(inputReady || idle)
+    $('createWindow').disabled=busyClip() || !multi || windows.some(w=>w.panel) || switching || creating || !!closing || !!createCooldown || !(inputReady || idle)
     $('createWindow').setAttribute('aria-busy',String(creating))
   }
   function cancelCreate() {
@@ -657,24 +753,24 @@
     if (!send({op:'create'})) return stop('连接中断，请先确认 Mac 是否已新建窗口。')
     creationTimer=setTimeout(()=>finishCreate(null),10000)
   }
-  // A resize can stop ScreenCaptureKit before or after the catalogue
+  // A resize or native panel can stop capture before or after the catalogue
   // reports the new dimensions. Retry only the same still-live token.
   function checkResize() {
     clearTimeout(resizeTimer)
     if (!idle || !resizeRetry || performance.now()>resizeRetry.until) return
     const old=resizeRetry, current=windows.find(w=>w.key===old.key)
     if (!current) { resizeRetry=null;return }
-    if (current.width===old.width && current.height===old.height) return
+    if (current.panel===old.panel && current.width===old.width && current.height===old.height) return
     resizeTimer=setTimeout(()=>{
-      if (idle && !creating && resizeRetry===old) choose(old.key)
-    },300)
+      if (idle && !creating && resizeRetry===old) choose(old.key,true)
+    },current.panel!==old.panel?0:300)
   }
   function renderWindows() {
     const rail=$('windows'), tabs=$('tabs')
     rail.hidden=!multi
     let reveal=tabs.querySelector('[aria-current=true]')?.dataset.key!==selected
     const existing=new Map([...tabs.children].map(b=>[b.dataset.key,b]))
-    const buttons=windows.map(({key,title,width,height,focused},index)=>{
+    const buttons=windows.map(({key,title,width,height,focused,panel,nameField},index)=>{
       const tab=existing.get(key) || document.createElement('div')
       tab.className='tab'
       tab.dataset.key=key
@@ -691,7 +787,7 @@
         reveal=true
       }
       button.setAttribute('aria-label','窗口 '+(index+1)+'，'+name)
-      button.title=label.textContent+' · '+width+' × '+height+(focused?' · Mac 当前窗口':'')+
+      button.title=label.textContent+(nameField?' · 新建文件夹':panel?' · Mac 目录选择器':'')+' · '+width+' × '+height+(focused?' · Mac 当前窗口':'')+
         (index<9?' · Alt + '+(index+1):'')
       button.setAttribute('aria-current',String(key===selected))
       button.setAttribute('aria-busy',String(key===selected && switching))
@@ -699,7 +795,8 @@
       button.onclick=()=>choose(key)
       const close=tab.querySelector('.closeTab') || document.createElement('button')
       close.className='closeTab'
-      close.title='关闭 Mac 窗口 '+(index+1)+' · '+name
+      close.dataset.panel=String(!!panel)
+      close.title=panel?'请先完成或取消目录选择':'关闭 Mac 窗口 '+(index+1)+' · '+name
       close.setAttribute('aria-label',close.title)
       close.onclick=()=>askClose(key,'窗口 '+(index+1)+' · '+name)
       if (!tab.childElementCount) tab.append(button,close)
@@ -738,7 +835,11 @@
     else return
     e.preventDefault()
   })
-  function resetPicture() {
+  function resetPicture(key) {
+    if (busyClip()) clipMessage('原窗口已不可用，传输已停止')
+    clearTransfer()
+    saveView()
+    holdPicture(key)
     cancelCreate()
     clearTimeout(resizeTimer)
     idle=false
@@ -757,22 +858,28 @@
     surface.hidden=true
     canvas.width=canvas.height=1
     stage.scrollTo(0,0)
-    setChoice($('scale'),'fit')
     $('scale').disabled=true
-    $('notice').hidden=false
+    $('notice').hidden=!!stills.length
     for (const id of ['streamSize','displaySize','frames','response','fps','decode','bitrate','missing'])
       $(id).textContent='—'
   }
-  function choose(key) {
+  function choose(key,refresh=false) {
     if (closing || closeDialog.open) return
     showHud(true)
-    if (key===selected) { if (inputReady) focusInput(); return }
+    if (!refresh && transfer && windows.some(w=>w.key===key)) {
+      queuedTab=key
+      if (busyClip()) updateStatus('传输中')
+      return
+    }
+    if (key===selected && !refresh) { if (inputReady) focusInput(); return }
     if (!running || !windows.some(w=>w.key===key)) return
-    resetPicture()
+    resetPicture(key)
     selected=key
     switching=true
     updateStatus('切换中')
-    $('message').textContent='正在切换 Codex 窗口…'
+    const next=windows.find(w=>w.key===key)
+    $('message').textContent=next?.nameField?'正在显示新建文件夹窗口…':
+      next?.panel?'正在显示 Mac 目录选择器…':'正在切换 Codex 窗口…'
     renderWindows()
     if (!send({op:'switch',key,request:++request})) return stop('切换失败，请重新连接。')
     timeout=setTimeout(()=>stop('切换超时，请检查 Mac 窗口后重连。'),12000)
@@ -806,6 +913,11 @@
     createCooldown=null
     captured=resizeRetry=null
     idle=multi=false
+    clearTransfer()
+    deferredWrite=null
+    hideClipMessage()
+    views.clear()
+    releaseStills()
     windows=[]
     selected=null
     stream=request=0
@@ -856,14 +968,14 @@
     $('notice').hidden=false
   }
   function send(data) {
-    if (socket?.readyState!==1 || socket.bufferedAmount>16000) return false
-    const message=JSON.stringify({...data,frame,...(stream?{stream}:{})})
+    if (socket?.readyState!==1 || socket.bufferedAmount>256*1024) return false
+    const message=JSON.stringify({...data,...(data.clip?{limit:transfer?.limit}:{}),frame,...(stream?{stream}:{})})
     socket.send(message)
     meter.upload(utf8.encode(message).byteLength)
     return true
   }
   function act(op,args={},insertion=false) {
-    if (!inputReady || menuID || picker.open || closeDialog.open || !frame || document.hidden || (insertTimer && !insertion)) return false
+    if (busyClip() || !inputReady || menuID || picker.open || closeDialog.open || !frame || document.hidden || (insertTimer && !insertion)) return false
     if (!send({op,...args})) {retry('输入连接中断，请核对最后一次操作。');return false}
     // Passive pointer tracking also runs while approaching the toolbar.
     if (op!=='move') {
@@ -972,6 +1084,7 @@
               frame=image.timestamp
               meter.paint(frame,decoded)
               if (frame===1) {
+                releaseStills(captured && stills[0]?.key===captured.key ? depth(captured) : 0)
                 switching=false
                 renderWindows()
                 delay=700
@@ -980,6 +1093,11 @@
               if (frame===1 || changed) {
                 $('streamSize').textContent=width+' × '+height+(fallback?' · 已回退 H.264':'')
                 resize()
+                if (frame===1 && captured) {
+                  const offset=views.get(captured.key)?.[layer(captured)]
+                  if (offset && offset.mode!=='fit' && offset.mode===$('scale').value)
+                    stage.scrollTo(offset.x,offset.y)
+                }
               }
               if (!send({op:'ack'})) error('网络拥堵，请重新连接。')
               sampleGlass(corrected || image,decoded,frame===1)
@@ -1018,10 +1136,24 @@
             if (info.op==='windows') {
               multi=true
               windows=info.windows
-              if (confirming && !windows.some(w=>w.key===confirming.key && w.title===confirming.title)) cancelClose()
+              if (stills.length && !windows.some(w=>w.key===stills[0].key)) endHold()
+              for (const key of views.keys()) if (!windows.some(w=>w.key===key)) views.delete(key)
+              if (confirming && !windows.some(w=>w.key===confirming.key && !w.panel && w.title===confirming.title)) cancelClose()
               renderWindows()
               if (closing && !windows.some(w=>w.key===closing.key)) finishClose(true)
-              checkResize()
+              // The parent keeps its tab. Reuse the switch barrier so that
+              // no queued click, paste, or decoder crosses the sheet boundary.
+              const current=windows.find(w=>w.key===selected)
+              if (captured && current && current.panel!==captured.panel) {
+                cancelClose()
+                if (closing) finishClose(false)
+                choose(current.key,true)
+              } else if (current?.panel && captured?.panel) {
+                const resized=captured.width!==current.width || captured.height!==current.height ||
+                  captured.parentWidth!==current.parentWidth || captured.parentHeight!==current.parentHeight
+                captured=current
+                if (resized) resize()
+              } else checkResize()
               return
             }
             if (info.request!==request) return
@@ -1029,20 +1161,23 @@
             if (info.op==='created') return finishCreate(info.key)
             if (info.op==='stream') {
               captured=windows.find(w=>w.key===info.key)
+              setChoice($('scale'),views.get(info.key)?.mode || 'fit')
               stream=info.stream
               selected=info.key
               geometry=null
               renderWindows()
             } else if (info.op==='idle') {
               cancelClose()
-              const retry=frame && captured ? {...captured,until:performance.now()+3500} : null
-              resetPicture()
+              const retry=captured ? {...captured,until:performance.now()+3500} : null
+              resetPicture(retry?.key)
               idle=true
               resizeRetry=retry
               checkResize()
-              switching=false
-              selected=null
-              document.body.classList.remove('live')
+              switching=!!stills.length
+              if (!switching) {
+                selected=null
+                document.body.classList.remove('live')
+              }
               showHud(true)
               updateStatus('待选择')
               $('message').textContent='在顶部选择或新建 Codex 窗口。最小化的窗口请先在 Mac 上恢复。'
@@ -1052,6 +1187,7 @@
           }
           if (switching && !stream) return
           const bytes=new DataView(data)
+          if (bytes.getUint8(0)===5) {acceptClipboard(bytes);return}
           if (bytes.getUint8(0)===3) {
             showMenu(JSON.parse(new TextDecoder().decode(new Uint8Array(data,1))))
             return
@@ -1107,14 +1243,21 @@
   menu.setAttribute('aria-label','Codex 快捷菜单')
   document.body.append(menu)
   let menuID=0
-  function closeMenu(index) {
+  function closeMenu(index,title) {
     if (!menuID) return
     const id=menuID
     menuID=0
     menu.hidden=true
     menu.replaceChildren()
     if (index!==undefined && frame) {
-      const sent=send({op:'menu',menu:id,index})
+      if (/^(paste|粘贴|黏贴|粘贴并匹配样式|貼上)$/i.test(title?.trim()) && !busyClip()) {
+        // Cancel the native action so an older Mac clipboard cannot be pasted.
+        if (send({op:'menu',menu:id,index:-1})) pasteFromMenu()
+        if (inputReady) focusInput()
+        return
+      }
+      const copy=/^(copy( (file|image|code|message|text|to clipboard))?|复制(文件|图片|图像|文本|代码|消息|到剪贴板)?|拷贝(图像|文件)?)$/i.test(title?.trim())
+      const sent=send({op:'menu',menu:id,index,...(copy && !busyClip()?{clip:beginClipboard('copy').id}:{})})
       if (sent && index>=0) dismissForInput()
     }
     if (inputReady) focusInput()
@@ -1141,7 +1284,7 @@
       b.setAttribute('role','menuitem')
       b.disabled=!enabled
       b.textContent=(checked?'✓  ':'')+title
-      b.onclick=()=>{if(menuID===id) closeMenu(index)}
+      b.onclick=()=>{if(menuID===id) closeMenu(index,title)}
       menu.append(b)
     })
     menu.hidden=false
@@ -1164,6 +1307,252 @@
     if (e.target===canvas) {e.preventDefault();e.stopPropagation()}
   },true)
   window.addEventListener('resize',()=>closeMenu(-1))
+  // The paste event supplies a fresh snapshot even when the user copied in
+  // another app while this tab was blurred. Never read on focus or on a timer.
+  const clipNotice=document.createElement('button')
+  clipNotice.id='clipNotice'
+  clipNotice.className='glass'
+  clipNotice.hidden=true
+  clipNotice.setAttribute('aria-live','polite')
+  document.body.append(clipNotice)
+  let clipSerial=0, transfer, clipTimeout, noticeTimeout, queuedTab, deferredWrite
+  const fileLimit=$('fileLimit'), MB=1024*1024
+  let limitMB=20
+  try {
+    const saved=Number(localStorage.getItem('tabrelay.fileMB'))
+    if (Number.isInteger(saved) && saved>=1 && saved<=20) limitMB=saved
+  } catch {}
+  fileLimit.value=limitMB
+  fileLimit.onchange=()=>{
+    if (!fileLimit.checkValidity() || !fileLimit.value) {
+      fileLimit.value=limitMB
+      clipMessage('文件上限请输入 1 到 20 的整数')
+      return
+    }
+    limitMB=Number(fileLimit.value)
+    try { localStorage.setItem('tabrelay.fileMB',String(limitMB)) } catch {}
+  }
+  const overLimit=job=>'超过 '+job.limit/MB+' MB 上限，未传输'
+  const validName=name=>name && name!=='.' && name!=='..' && utf8.encode(name).length<=255 &&
+    !/[\\/:\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(name)
+  function pasteFiles(files) {
+    if (files.length!==1) return clipMessage('请每次粘贴一个文件')
+    if (!inputReady || captured?.panel) return clipMessage('请先点击 Codex 输入框')
+    pastePayload(files[0],null)
+  }
+  let picking
+  $('attachFile').onclick=()=>{
+    if (!inputReady || captured?.panel || busyClip()) return clipMessage('请先点击 Codex 输入框')
+    picking={stream,epoch}
+    $('localFile').click()
+  }
+  $('localFile').onchange=e=>{
+    const files=Array.from(e.target.files)
+    e.target.value=''
+    if (files.length && picking?.epoch===epoch && picking.stream===stream) pasteFiles(files)
+    picking=null
+  }
+  stage.addEventListener('dragover',e=>{if (e.dataTransfer.types.includes('Files')) e.preventDefault()})
+  stage.addEventListener('drop',e=>{
+    e.preventDefault()
+    if (e.dataTransfer.files.length) pasteFiles(e.dataTransfer.files)
+  })
+  function hideClipMessage() {
+    clearTimeout(noticeTimeout)
+    clipNotice.hidden=true
+    clipNotice.onclick=null
+  }
+  function clipMessage(message,retryWrite) {
+    hideClipMessage()
+    clipNotice.textContent=message
+    clipNotice.onclick=retryWrite || null
+    clipNotice.disabled=!retryWrite
+    clipNotice.hidden=false
+    if (!retryWrite) noticeTimeout=setTimeout(hideClipMessage,3200)
+  }
+  function busyClip() { return transfer && transfer.op!=='click' }
+  function clearTransfer() {
+    clearTimeout(clipTimeout)
+    transfer=null
+    queuedTab=null
+  }
+  function endTransfer(message) {
+    const next=queuedTab
+    clearTransfer()
+    syncCreate()
+    if (message) clipMessage(message)
+    if (next && next!==selected && windows.some(w=>w.key===next)) choose(next)
+    else if (inputReady) updateStatus('控制中')
+  }
+  function armTransfer(job) {
+    clearTimeout(clipTimeout)
+    clipTimeout=setTimeout(()=>{
+      if (transfer===job) endTransfer(job.op==='click'?null:'传输超时，请确认原窗口的内容')
+    },job.op==='click'?1800:30000)
+  }
+  function beginClipboard(op) {
+    if (busyClip()) { clipMessage('请等待本次传输完成');return }
+    if (op!=='click') {
+      deferredWrite=null
+      hideClipMessage()
+      finishInsert()
+    }
+    clipSerial=(clipSerial+1)>>>0 || 1
+    const job=transfer={id:clipSerial,op,stream,epoch,key:selected,socket,limit:limitMB*MB}
+    armTransfer(job)
+    if (op!=='click') syncCreate()
+    return job
+  }
+  function liveClip(job) {
+    return job && transfer===job && job.epoch===epoch && stream===job.stream &&
+      socket===job.socket && selected===job.key && inputReady && !captured?.panel
+  }
+  function clipTarget(e) {
+    return inputReady && !composing && !menuID && !picker.open && !closeDialog.open &&
+      !document.hidden && document.hasFocus() &&
+      [ime,canvas,document.body,document.documentElement,stage].includes(e.target)
+  }
+  // Batch acknowledgements drive the upload. Hidden tabs throttle timers,
+  // so the next batch is dispatched from the Mac's receipt, not a timer.
+  function pumpPaste(job) {
+    if (!liveClip(job) || !job.bytes) return
+    const {bytes}=job
+    armTransfer(job)
+    for (let i=0;i<4 && job.offset<bytes.length;i++) {
+      const offset=job.offset, part=bytes.subarray(offset,offset+36*1024)
+      let binary=''
+      for (let p=0;p<part.length;p+=8192) binary+=String.fromCharCode(...part.subarray(p,p+8192))
+      if (!send({op:'paste',clip:job.id,key:job.kind,filename:job.filename,offset,total:bytes.length,text:btoa(binary)}))
+        return endTransfer('粘贴中断，请检查连接')
+      job.offset+=part.length
+    }
+  }
+  async function pasteFromMenu() {
+    const job=beginClipboard('paste')
+    if (!job) return
+    dismissForInput()
+    try {
+      const items=await navigator.clipboard.read()
+      for (const item of items) {
+        const type=item.types.find(t=>t.startsWith('image/')) || item.types.find(t=>t==='text/plain')
+        if (!type) continue
+        const blob=await item.getType(type)
+        const text=type==='text/plain'?await blob.text():null
+        if (liveClip(job)) await pastePayload(text===null?blob:null,text,job)
+        return
+      }
+      if (liveClip(job)) endTransfer('剪贴板中没有图片或文字')
+    } catch {
+      if (liveClip(job)) endTransfer('请用 Ctrl 或 ⌘ + V 粘贴')
+    }
+  }
+  async function pastePayload(file,text,job=beginClipboard('paste')) {
+    if (!job) return
+    dismissForInput()
+    try {
+      if (file && file.size>job.limit) throw Error(overLimit(job))
+      const image=file && /^image\/(png|jpe?g|webp|gif|tiff|heic)$/i.test(file.type)
+      if (file && !image && !validName(file.name)) throw Error('文件名无效，请重命名后重试')
+      if (file && !file.size) throw Error('文件为空，未传输')
+      const bytes=file?new Uint8Array(await file.arrayBuffer()):utf8.encode(text)
+      if (!bytes.length || bytes.length>(file?job.limit:MB))
+        throw Error(file?'无法读取图片':'文字为空或超过 1 MB')
+      if (!liveClip(job)) return
+      Object.assign(job,{bytes,offset:0,kind:image?'image':file?'file':'text',
+        filename:file && !image ? file.name : undefined})
+      pumpPaste(job)
+    } catch (err) {
+      if (liveClip(job)) endTransfer(err.message || '无法读取粘贴内容')
+    }
+  }
+  document.addEventListener('paste',e=>{
+    if (!clipTarget(e) || !e.clipboardData) return
+    const files=Array.from(e.clipboardData.files)
+    const text=e.clipboardData.getData('text/plain')
+    if (!files.length && !text) return
+    e.preventDefault()
+    if (files.length) return pasteFiles(files)
+    if (captured?.panel) {
+      typeText(text)
+      return
+    }
+    pastePayload(null,text)
+  })
+  function copyGesture(e) {
+    if (!clipTarget(e) || captured?.panel) return
+    e.preventDefault()
+    if (e.repeat || busyClip()) return
+    const job=beginClipboard('copy')
+    dismissForInput()
+    if (!send({op:'copy',clip:job.id})) endTransfer('复制失败，请检查连接')
+  }
+  document.addEventListener('copy',copyGesture)
+  document.addEventListener('keydown',e=>{
+    if (e.isTrusted && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase()==='c')
+      copyGesture(e)
+  },true)
+  async function writeLocal(result,confirmed=false) {
+    if (deferredWrite!==result) return
+    const {kind,bytes}=result
+    const prompt=()=>clipMessage(kind===1?'点按复制图片':'点按复制文字',()=>writeLocal(result,true))
+    if (document.hidden || !document.hasFocus() || (result.blurred && !confirmed)) return prompt()
+    try {
+      if (kind===1) {
+        const blob=new Blob([bytes],{type:'image/png'})
+        await navigator.clipboard.write([new ClipboardItem({'image/png':blob})])
+      } else await navigator.clipboard.writeText(new TextDecoder().decode(bytes))
+      if (deferredWrite===result) {
+        deferredWrite=null
+        clipMessage(kind===1?'图片已复制':'文字已复制')
+      }
+    } catch {
+      if (deferredWrite!==result) return
+      if (!confirmed) prompt()
+      else { deferredWrite=null;clipMessage('浏览器未允许写入剪贴板') }
+    }
+  }
+  function acceptClipboard(data) {
+    const job=transfer
+    if (data.byteLength<6 || !liveClip(job) || data.getUint32(1)!==job.id) return
+    const kind=data.getUint8(5)
+    if (kind===5 && job.op==='paste') return pumpPaste(job)
+    if (kind===6 && job.op==='click') return endTransfer()
+    if (kind===3 && job.op==='paste') return endTransfer()
+    if (kind===8 || (kind===1 && data.byteLength-6>job.limit)) return endTransfer(overLimit(job))
+    if (kind===7 && job.op!=='paste' && data.byteLength>=11) {
+      const n=data.getUint32(6)
+      if (!n || n>255 || n+10>data.byteLength) return endTransfer('无效的文件名')
+      const filename=new TextDecoder().decode(new Uint8Array(data.buffer,data.byteOffset+10,n))
+      if (!validName(filename)) return endTransfer('无效的文件名')
+      if (data.byteLength-10-n>job.limit) return endTransfer(overLimit(job))
+      const file=new Blob([new Uint8Array(data.buffer,data.byteOffset+10+n,data.byteLength-10-n)])
+      const result=deferredWrite={file}
+      endTransfer()
+      clipMessage('保存 '+filename,()=>{
+        if (result!==deferredWrite) return
+        const link=document.createElement('a')
+        link.download=filename
+        link.href=URL.createObjectURL(file)
+        link.click()
+        setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+        deferredWrite=null
+        hideClipMessage()
+      })
+      return
+    }
+    if (kind===0 || kind===4)
+      return endTransfer(kind===4?'内容格式不支持或图片过大':job.op==='paste'?'请先点一下 Mac 上的 Codex 输入框':'没有可复制的内容')
+    if (job.op==='paste' || ![1,2].includes(kind) || data.byteLength<=6 || data.byteLength>20*MB+6)
+      return endTransfer('复制格式不支持')
+    const bytes=new Uint8Array(data.buffer,data.byteOffset+6,data.byteLength-6)
+    const result=deferredWrite={kind,bytes,blurred:job.blurred}
+    endTransfer()
+    writeLocal(result)
+  }
+  // Losing browser focus does not cancel or retarget an explicit action.
+  // Never silently overwrite something newer copied in a different app.
+  window.addEventListener('blur',()=>{if (transfer) transfer.blurred=true})
+  document.addEventListener('visibilitychange',()=>{if(document.hidden && transfer) transfer.blurred=true})
   if (!document.hidden) connect()
   else resume=true
   function point(e) {
@@ -1245,6 +1634,18 @@
       if (pointer) finishSelection()
       return
     }
+    if (captured?.panel) {
+      // Keep the initial column under the wheel, even across a diagonal swipe.
+      // Moving over a sheet must never start a remote text selection.
+      if (!captured.nameField && pointer && e.pointerType==='touch' &&
+          (pointer.scrolling || Math.hypot(pointer.left-e.clientX,pointer.top-e.clientY)>=4)) {
+        pointer.scrolling=true
+        wheel({x:pointer.x,y:pointer.y},(pointer.last.x-p.x)*captured.width,
+          (pointer.last.y-p.y)*captured.height)
+        pointer.last=p
+      }
+      return
+    }
     if (pointer) {
       if (!pointer.selecting && Math.hypot(pointer.left-e.clientX,pointer.top-e.clientY)<4) return
       pointer.last=p
@@ -1257,10 +1658,11 @@
     if (!inputReady || pointer?.id!==e.pointerId) return
     if (e.button!==0) {finishSelection();return}
     const p=point(e)
-    if (p && Math.hypot(pointer.left-e.clientX,pointer.top-e.clientY)>=4) startSelection()
-    const click=p && pointer && !pointer.selecting
+    const moved=p && Math.hypot(pointer.left-e.clientX,pointer.top-e.clientY)>=4
+    if (moved && !captured?.panel) startSelection()
+    const click=p && pointer && !pointer.selecting && !pointer.scrolling && !moved
     finishSelection(p)
-    if (click) act('click',p)
+    if (click && !busyClip()) act('click',captured?.panel?p:{...p,clip:beginClipboard('click').id})
   }
   canvas.onpointercancel=()=>{finishSelection();hideCursor()}
   canvas.onlostpointercapture=()=>{if(pointer) finishSelection()}
@@ -1328,7 +1730,10 @@
     const duplicate=committed!==null && text===committed &&
       (e.inputType==='insertFromComposition' || e.inputType==='insertCompositionText' || performance.now()-endedAt<100)
     committed=null
-    if (!duplicate && text) typeText(text)
+    if (!duplicate && text) {
+      if (e.inputType==='insertFromPaste' && !captured?.panel) pastePayload(null,text)
+      else typeText(text)
+    }
   }
   function editShortcut(e) {
     if ((!e.ctrlKey && !e.metaKey) || e.altKey || e.isComposing || e.keyCode===229) return
@@ -1340,6 +1745,7 @@
   ime.onkeyup=()=>{endedAt=-Infinity}
   ime.onkeydown=e=>{
     if (!inputReady || e.isComposing || composing || e.keyCode===229) return
+    if (busyClip() && e.key==='Enter') { e.preventDefault();return }
     const shortcut=editShortcut(e)
     if (shortcut) {
       e.preventDefault()

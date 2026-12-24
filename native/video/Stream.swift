@@ -161,7 +161,7 @@ final class Stream: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Senda
     }
     while true {
       try publish(Target.catalog(pid, titles: true))
-      try await Task.sleep(nanoseconds: 1_250_000_000)
+      try await Task.sleep(nanoseconds: 400_000_000)
     }
   }
 }
@@ -209,10 +209,11 @@ final class Stream: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Senda
         true, onScreenWindowsOnly: false)
       guard
         let window = content.windows.first(where: {
-          $0.windowID == id && $0.owningApplication?.processID == pid
+          $0.windowID == target.captureID && $0.owningApplication?.processID == pid
         }),
         window.windowLayer == 0, window.frame.size == target.size
       else { throw Target.invalid }
+      try target.bindPanel(in: content)
       let filter = SCContentFilter(desktopIndependentWindow: window)
       let config = SCStreamConfiguration()
       let size = target.size
@@ -236,6 +237,17 @@ final class Stream: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Senda
       let output = Stream(
         try Encoder(width: config.width, height: config.height, hevc: args[4] == "h265"))
       // Use the same serial output queue as video; auxiliary packets have no frame number.
+      target.onClip = { id, kind, bytes in
+        output.queue.async {
+          var packet = Data()
+          packet.put(UInt32(bytes.count+6))
+          packet.append(5)
+          packet.put(id)
+          packet.append(kind)
+          packet.append(bytes)
+          FileHandle.standardOutput.write(packet)
+        }
+      }
       target.onMenu = { data, visible in
         output.queue.async {
           if !visible { output.endPopup() }
@@ -257,6 +269,7 @@ final class Stream: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Senda
       var misses = 0
       timer.setEventHandler {
         target.releaseSelection(ifIdle: true)
+        target.expireUpload()
         target.checkMenu()
         do {
           _ = try target.validate()
@@ -280,8 +293,9 @@ final class Stream: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Senda
       DispatchQueue.global(qos: .userInteractive).async {
         let decoder = JSONDecoder()
         while let line = readLine() {
-          guard line.utf8.count <= 8192,
-            let cmd = try? decoder.decode(Command.self, from: Data(line.utf8))
+          guard line.utf8.count <= 52*1024,
+            let cmd = try? decoder.decode(Command.self, from: Data(line.utf8)),
+            cmd.op == "paste" || line.utf8.count <= 8192
           else { exit(2) }
           if output.queue.sync(execute: { output.consume(cmd) }) {
             input.sync {

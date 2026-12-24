@@ -17,7 +17,7 @@ func TestMultiClose(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "fake")
 	script := `#!/bin/bash
 if [[ "$1" == "--watch" ]]; then
-  echo '{"windows":[{"id":51,"title":"甲","width":950,"height":660},{"id":52,"title":"乙","width":850,"height":620}]}'
+  echo '{"windows":[{"id":51,"title":"甲","width":950,"height":660,"panel":"sheet-test","parentWidth":1440,"parentHeight":900,"nameField":[0.05,0.42,0.9,0.2]},{"id":52,"title":"乙","width":850,"height":620}]}'
   read -r action
   [[ "$action" == '{"close":52,"title":"乙"}' ]] || exit 3
   echo '{"windows":[{"id":51,"title":"甲","width":950,"height":660}]}'
@@ -68,7 +68,7 @@ fi
 		}
 	}
 	rows := read("windows").Windows
-	if len(rows) != 2 || rows[1].ID != 0 || rows[1].Key == "" {
+	if len(rows) != 2 || rows[0].Panel != "sheet-test" || rows[0].ParentWidth != 1440 || rows[0].ParentHeight != 900 || len(rows[0].NameField) != 4 || rows[1].ID != 0 || rows[1].Key == "" {
 		t.Fatal("invalid catalogue")
 	}
 	stream := read("stream").Stream
@@ -79,6 +79,10 @@ fi
 	write(closeRequest)
 	read("closeRejected")
 	write(map[string]any{"op": "ack", "stream": stream, "frame": 1})
+	write(map[string]any{"op": "close", "key": rows[0].Key, "title": "甲", "stream": stream, "frame": 1, "request": 0})
+	read("closeRejected")
+	write(map[string]any{"op": "create", "frame": 1, "stream": stream})
+	read("created")
 	closeRequest["title"] = "旧标题"
 	write(closeRequest)
 	read("closeRejected")

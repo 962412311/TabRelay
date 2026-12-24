@@ -4,6 +4,54 @@ import AppKit
 @main struct Probe {
   static func main() throws {
     NSApplication.shared.setActivationPolicy(.accessory)
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let old = board.changeCount
+    let sample = Data("复制和粘贴\t🌿\n下一行".utf8)
+    precondition(RelayClip.decode(sample,image:false)!.write(to:board))
+    precondition(RelayClip.copied(from:board,since:old)?.bytes == sample)
+    precondition(RelayClip.copied(from:board,since:board.changeCount) == nil)
+    let prev = board.changeCount
+    let image = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:48,pixelsHigh:48,bitsPerSample:8,
+      samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0)!
+    image.bitmapData?[0] = 255
+    let png = image.representation(using:.png,properties:[:])!
+    let actual = RelayClip.decode(png,image:true)!
+    precondition(actual.write(to:board))
+    let result = RelayClip.copied(from:board,since:prev)!
+    precondition(result.kind == 1 && NSBitmapImageRep(data:result.bytes)?.pixelsWide == 48)
+    precondition(RelayClip.decode(sample,image:true) == nil)
+    precondition(RelayClip.decode(Data([0,0]),image:false) == nil)
+    var upload = ClipUpload(id:7,total:sample.count,image:false)
+    for i in sample.indices {
+      let payload = Data([sample[i]]).base64EncodedString()
+      let cmd = Command(op:"paste",frame:1,x:nil,y:nil,dx:nil,dy:nil,text:payload,key:"text",clip:7,offset:i,total:sample.count)
+      precondition(upload.append(cmd))
+      precondition(!upload.append(cmd))
+    }
+    precondition(upload.bytes == sample)
+    print("Private pasteboard text, image, replay and stale copy checks OK")
+    let filename = "测试🌿 20 MB.bin"
+    let data = Data(repeating:0x4a,count:20*1024*1024)
+    let prevFile = board.changeCount
+    precondition(!RelayClip.placeFile("../bad",bytes:data,board:board))
+    precondition(!RelayClip.placeFile("a",bytes:data+Data([1]),board:board))
+    precondition(RelayClip.placeFile(filename,bytes:data,board:board))
+    let url = URL(string:board.string(forType:.fileURL)!)!
+    precondition(url.lastPathComponent == filename && url.deletingLastPathComponent().lastPathComponent.hasPrefix("TabRelay-"))
+    defer { try? FileManager.default.removeItem(at:url); try? FileManager.default.removeItem(at:url.deletingLastPathComponent()) }
+    precondition(RelayClip.copied(from:board,since:prevFile,maxBytes:1024*1024)?.kind == 8)
+    let fileResult = RelayClip.copied(from:board,since:prevFile)!
+    precondition(fileResult.kind == 7 && fileResult.bytes.dropFirst(4+filename.utf8.count) == data)
+    var chunks = ClipUpload(id:12,total:data.count,image:false,filename:filename)
+    for start in stride(from:0,to:data.count,by:36864) {
+      let encoded = data[start..<min(data.count,start+36864)].base64EncodedString()
+      let command = Command(op:"paste",frame:2,x:nil,y:nil,dx:nil,dy:nil,text:encoded,key:"file",
+        clip:12,filename:filename,limit:20*1024*1024,offset:start,total:data.count)
+      precondition(chunks.append(command))
+    }
+    precondition(chunks.bytes == data)
+    print("Private pasteboard file round trip at 20 MiB, custom cap, traversal and overflow checks OK")
     // Multiple eligible windows can coexist. Check the same caption used by
     // the catalog and the native close confirmation before sending any input.
     precondition(Target.label(session: "  会话\n 一  ", fallback: "窗口") == "会话 一")

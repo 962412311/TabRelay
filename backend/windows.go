@@ -16,12 +16,16 @@ import (
 )
 
 type windowRow struct {
-	ID      uint32 `json:"id,omitempty"`
-	Key     string `json:"key"`
-	Title   string `json:"title"`
-	Width   int    `json:"width"`
-	Height  int    `json:"height"`
-	Focused bool   `json:"focused"`
+	ID           uint32    `json:"id,omitempty"`
+	Key          string    `json:"key"`
+	Title        string    `json:"title"`
+	Width        int       `json:"width"`
+	Height       int       `json:"height"`
+	Focused      bool      `json:"focused"`
+	Panel        string    `json:"panel,omitempty"`
+	NameField    []float64 `json:"nameField,omitempty"`
+	ParentWidth  int       `json:"parentWidth,omitempty"`
+	ParentHeight int       `json:"parentHeight,omitempty"`
 }
 type catalog struct {
 	Windows []windowRow `json:"windows"`
@@ -101,7 +105,7 @@ func (s *server) multi(ws *websocket.Conn, codec string, expires int64) {
 			ws.SetReadDeadline(time.Now().Add(20 * time.Second))
 			kind, b, err := ws.ReadMessage()
 			var a action
-			if err != nil || kind != websocket.TextMessage || !utf8.Valid(b) || json.Unmarshal(b, &a) != nil {
+			if err != nil || kind != websocket.TextMessage || !utf8.Valid(b) || json.Unmarshal(b, &a) != nil || (len(b) > 8192 && a.Op != "paste") {
 				return
 			}
 			select {
@@ -150,6 +154,7 @@ func (s *server) multi(ws *websocket.Conn, codec string, expires int64) {
 	keys := map[uint32]string{}
 	var ids map[string]uint32
 	var titles map[string]string
+	var panels map[string]bool
 	var active, pending string
 	var stream, request, seen, sent uint32
 	var waiting, cooldown, closeAfter time.Time
@@ -184,7 +189,7 @@ func (s *server) multi(ws *websocket.Conn, codec string, expires int64) {
 					return
 				}
 				n := binary.BigEndian.Uint32(header[:])
-				if n < 6 || n > 8<<20 {
+				if n < 6 || n > (20<<20)+265 {
 					return
 				}
 				packet := make([]byte, n)
@@ -208,7 +213,7 @@ func (s *server) multi(ws *websocket.Conn, codec string, expires int64) {
 	}
 	clock := time.NewTicker(500 * time.Millisecond)
 	defer clock.Stop()
-	begin, budget := time.Now(), 240
+	begin, budget, chunks := time.Now(), 240, 768
 	for time.Now().Unix() < expires {
 		select {
 		case <-watcher.done:
@@ -221,6 +226,7 @@ func (s *server) multi(ws *websocket.Conn, codec string, expires int64) {
 			initial := ids == nil
 			ids = make(map[string]uint32)
 			titles = make(map[string]string)
+			panels = make(map[string]bool)
 			next := make(map[uint32]string)
 			var first string
 			for i := range update.Windows {
@@ -235,6 +241,9 @@ func (s *server) multi(ws *websocket.Conn, codec string, expires int64) {
 				}
 				ids[key], next[id] = id, key
 				titles[key] = w.Title
+				if w.Panel != "" {
+					panels[key] = true
+				}
 				w.ID, w.Key = 0, key
 				if first == "" || w.Focused {
 					first = key
@@ -278,7 +287,14 @@ func (s *server) multi(ws *websocket.Conn, codec string, expires int64) {
 				return
 			}
 		case frame := <-frames:
-			if frame[0] == 3 {
+			if len(frame) > 8<<20 && frame[0] != 5 {
+				return
+			}
+			if frame[0] == 5 {
+				if len(frame) > (20<<20)+265 {
+					return
+				}
+			} else if frame[0] == 3 {
 				if len(frame) > 65536 {
 					return
 				}
@@ -300,10 +316,14 @@ func (s *server) multi(ws *websocket.Conn, codec string, expires int64) {
 				return
 			}
 			if time.Since(begin) >= time.Second {
-				begin, budget = time.Now(), 240
+				begin, budget, chunks = time.Now(), 240, 768
 			}
-			budget--
-			if budget < 0 {
+			if a.Op == "paste" {
+				chunks--
+			} else {
+				budget--
+			}
+			if budget < 0 || chunks < 0 {
 				return
 			}
 			switch a.Op {
@@ -327,7 +347,7 @@ func (s *server) multi(ws *websocket.Conn, codec string, expires int64) {
 				}
 			case "close":
 				id := ids[a.Key]
-				if id == 0 || titles[a.Key] != a.Title || frames == nil || a.Stream != stream ||
+				if id == 0 || panels[a.Key] || titles[a.Key] != a.Title || frames == nil || a.Stream != stream ||
 					a.Frame != seen || seen == 0 || a.Request != request || creating != nil || time.Now().Before(closeAfter) {
 					if !send(map[string]any{"op": "closeRejected", "key": a.Key, "request": request}) {
 						return
@@ -340,7 +360,7 @@ func (s *server) multi(ws *websocket.Conn, codec string, expires int64) {
 				}
 			case "create":
 				allowed := (proc == nil && a.Frame == 0 && a.Stream == 0) || (frames != nil && a.Stream == stream && seen > 0 && a.Frame == seen)
-				if ids == nil || !allowed || creating != nil || time.Now().Before(cooldown) {
+				if ids == nil || len(panels) > 0 || !allowed || creating != nil || time.Now().Before(cooldown) {
 					if !send(map[string]any{"op": "created", "key": nil, "request": request}) {
 						return
 					}

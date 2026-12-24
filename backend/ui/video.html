@@ -57,6 +57,14 @@
           <svg aria-hidden="true" viewBox="0 0 12 16"><path d="M1 6 6 1.5 11 6M1 10l5 4.5 5-4.5"/></svg>
         </span></label>
       </div>
+      <div id="fileOptions">
+        <label for="fileLimit">文件上限</label>
+        <span><input id="fileLimit" type="number" min="1" max="20" step="1" value="20" inputmode="numeric" aria-label="文件上限，1 到 20 MB"> MB</span>
+        <button id="attachFile" aria-label="选择文件粘贴到 Codex" title="选择文件粘贴到 Codex">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M9 12.5l6.7-6.7a3.2 3.2 0 0 1 4.5 4.5L11 19.5a5.2 5.2 0 0 1-7.4-7.4l9-9M7 14.5a1.5 1.5 0 0 0 2.1 2.1l8.3-8.3"/></svg>
+        </button>
+        <input type="file" id="localFile" hidden>
+      </div>
       <label id="retryPref">自动重连<input type="checkbox" id="autoRetry" checked aria-label="断线自动重连"></label>
       <div id="liveStats">
         <div class="sectionTitle">连接质量<span id="latency"></span></div>

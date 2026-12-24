@@ -44,10 +44,10 @@ codesign --verify --deep --strict --verbose=2 "$app"
 pkgbuild --analyze --root "$work/stage" "$work/components.plist"
 plutil -replace 0.BundleIsRelocatable -bool false "$work/components.plist"
 plutil -replace 0.BundleOverwriteAction -string upgrade "$work/components.plist"
-pkgbuild --root "$work/stage" --identifier io.windowrelay.mac.pkg --version 1.3.5 \
+pkgbuild --root "$work/stage" --identifier io.windowrelay.mac.pkg --version 1.3.9 \
   --component-plist "$work/components.plist" --install-location /Applications \
   --ownership recommended "$work/App.pkg"
 productbuild --distribution scripts/Distribution.xml --package-path "$work" "$work/out.pkg"
-file=dist/TabRelay-1.3.5-macOS-arm64.pkg
+file=dist/TabRelay-1.3.9-macOS-arm64.pkg
 cp "$work/out.pkg" "$file"
 shasum -a 256 "$file"

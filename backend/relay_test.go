@@ -60,6 +60,12 @@ func TestInput(t *testing.T) {
 	}{
 		{`{"op":"text","frame":1,"text":"测试🌿"}`, true},
 		{`{"op":"text","frame":1,"text":"x\nz"}`, false},
+		{`{"op":"copy","clip":3,"frame":1}`, true},
+		{`{"op":"copy","clip":0,"frame":1}`, false},
+		{`{"op":"paste","clip":2,"frame":1,"total":3,"offset":0,"key":"text","text":"eHl6"}`, true},
+		{`{"op":"paste","clip":2,"frame":1,"total":3,"offset":1,"key":"text","text":"eHl6"}`, false},
+		{`{"op":"paste","clip":2,"frame":1,"total":99999999,"offset":0,"key":"image","text":"eHl6"}`, false},
+		{`{"op":"paste","clip":2,"frame":1,"total":3,"offset":0,"key":"image","text":"!!!"}`, false},
 		{`{"op":"click","frame":1,"x":0,"y":0.99}`, true},
 		{`{"op":"move","frame":1,"x":1,"y":0}`, false},
 		{`{"op":"drag","frame":1,"x":0,"y":0}`, false},

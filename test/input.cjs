@@ -29,6 +29,12 @@ async function test(channel){
        window.fakeMenu=obj=>this.onmessage({data:new Uint8Array([3,...new TextEncoder().encode(JSON.stringify(obj))]).buffer})
        setTimeout(()=>{
          this.onopen()
+         if (location.search==='?sheet') {
+           const windows=[{key:'a'.repeat(36),title:'Test',width:320,height:158,focused:true,
+             panel:'b'.repeat(36),parentWidth:1600,parentHeight:1000,nameField:[.05,.44,.9,.17]}]
+           this.onmessage({data:JSON.stringify({op:'windows',windows})})
+           this.onmessage({data:JSON.stringify({op:'stream',key:windows[0].key,request:0,stream:1})})
+         }
          this.onmessage({data:new Uint8Array([1,0,0,0,1,9]).buffer})
        },1)
      }
@@ -212,7 +218,118 @@ async function test(channel){
  assert.equal(await page.evaluate(()=>window.events.filter(e=>e.op==='click').length),3)
  console.log(channel,'remote input dismisses overlays on mouse, scroll, touch, selection, IME and keys')
  console.log(channel,'automatic and manual reconnection OK')
- console.log(channel,'embedded UI, Chinese composition and cancel, Shift+Enter, Ctrl+A/Z/Y, copy/paste key pass-through, click, selection, right click and native menu dispatch OK')
+ console.log(channel,'embedded UI, Chinese composition and cancel, Shift+Enter, Ctrl+A/Z/Y, paste key pass-through, click, selection, right click and native menu dispatch OK')
+ // Isolate the browser's clipboard from the user's general pasteboard.
+ await page.goto('https://tabrelay.test')
+ await page.waitForSelector('canvas')
+ await page.evaluate(()=>{
+   window.saved=[]
+   window.readCount=0
+   Object.defineProperty(navigator,'clipboard',{value:{
+     async read(){ window.readCount++;return [new ClipboardItem({'text/plain':new Blob(['菜单粘贴'],{type:'text/plain'})})] },
+     async writeText(text){window.saved.push(text)},
+     async write(items){window.saved.push((await items[0].getType('image/png')).type)}
+   }})
+   window.clipReply=(id,kind,payload=[])=>{
+     const data=new Uint8Array(6+payload.length)
+     data[0]=5
+     new DataView(data.buffer).setUint32(1,id)
+     data[5]=kind
+     data.set(payload,6)
+     window.fakeSocket.onmessage({data:data.buffer})
+   }
+   window.dispatchEvent(new Event('blur'))
+   window.dispatchEvent(new Event('focus'))
+   const dt=new DataTransfer()
+   dt.setData('text/plain','新内容🌿\n第二行')
+   document.getElementById('ime').dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:dt}))
+ })
+ const pasted=await page.evaluate(()=>window.events.find(e=>e.op==='paste'))
+ assert.equal(Buffer.from(pasted.text,'base64').toString(),'新内容🌿\n第二行')
+ assert.equal(await page.evaluate(()=>window.readCount),0)
+ await page.evaluate(id=>window.clipReply(id,3),pasted.clip)
+ await page.keyboard.press('Control+c')
+ await page.waitForFunction(()=>window.events.some(e=>e.op==='copy'))
+ await page.evaluate(()=>{
+   const request=window.events.find(e=>e.op==='copy')
+   const c=document.createElement('canvas')
+   c.width=c.height=2
+   window.clipReply(request.clip,1,Uint8Array.from(atob(c.toDataURL().split(',')[1]),ch=>ch.charCodeAt(0)))
+ })
+ await page.waitForFunction(()=>window.saved[0]==='image/png')
+ await page.evaluate(()=>window.fakeMenu({menu:81,x:.4,y:.3,items:[{title:'粘贴',enabled:true}]}))
+ await page.locator('#remoteMenu button').click()
+ await page.waitForFunction(()=>window.events.filter(e=>e.op==='paste').length===2)
+ const menuPaste=await page.evaluate(()=>window.events.findLast(e=>e.op==='paste'))
+ assert.equal(Buffer.from(menuPaste.text,'base64').toString(),'菜单粘贴')
+ assert.equal(await page.evaluate(()=>window.readCount),1)
+ assert.ok(await page.evaluate(()=>window.events.some(e=>e.op==='menu' && e.menu===81 && e.index===-1)))
+ console.log(channel,'no read on refocus, explicit text and image clipboard, native menu paste OK')
+ await page.evaluate(id=>window.clipReply(id,3),menuPaste.clip)
+ await page.evaluate(()=>{
+   window.sendFile=(size,name)=>{
+     const dt=new DataTransfer()
+     dt.items.add(new File([new Uint8Array(size).fill(0x52)],name,{type:'application/octet-stream'}))
+     document.getElementById('ime').dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:dt}))
+   }
+   const setting=document.querySelector('#fileLimit')
+   setting.value=1
+   setting.dispatchEvent(new Event('change'))
+   window.sendFile(1048577,'too-large.bin')
+ })
+ assert.match(await page.locator('#clipNotice').innerText(),/1 MB/)
+ assert.equal(await page.evaluate(()=>window.events.filter(e=>e.op==='paste').length),2)
+ await page.evaluate(()=>window.sendFile(1048576,'中文 🌿.bin'))
+ await page.waitForFunction(()=>window.events.filter(e=>e.key==='file').length===4)
+ const complete=await page.evaluate(()=>{
+   const chunks=()=>window.events.filter(e=>e.key==='file')
+   const id=chunks()[0].clip
+   let iterations=0
+   window.dispatchEvent(new Event('blur'))
+   while (chunks().length<29 && ++iterations<=10) window.clipReply(id,5)
+   window.clipReply(id,3)
+   window.dispatchEvent(new Event('focus'))
+   return chunks().map(p=>[p.offset,p.total,p.filename,atob(p.text).length,p.limit])
+ })
+ assert.equal(complete.length,29)
+ assert.ok(complete.every(([o,t,n,l,limit],i)=>o===36864*i && t===1048576 && n==='中文 🌿.bin' && l===Math.min(36864,1048576-o) && limit===1048576))
+ await page.keyboard.press('Control+c')
+ await page.waitForFunction(()=>window.events.filter(e=>e.op==='copy').length===2)
+ await page.evaluate(()=>{
+   const id=window.events.findLast(e=>e.op==='copy').clip
+   const name=new TextEncoder().encode('返回.txt')
+   window.clipReply(id,7,[0,0,0,name.length,...name,1,2,3])
+ })
+ const saved=page.waitForEvent('download')
+ await page.click('#clipNotice')
+ const download=await saved
+ assert.equal(download.suggestedFilename(),'返回.txt')
+ assert.deepEqual(fs.readFileSync(await download.path()),Buffer.from([1,2,3]))
+ console.log(channel,'file size limit, background upload, Unicode basename and file download OK')
+ // Attaching inside a naming sheet must use its parent's points even
+ // without an earlier editor frame. Keep the input mapping on the sheet.
+ await page.setViewportSize({width:1280,height:800})
+ await page.goto('https://tabrelay.test/?sheet')
+ const live=page.locator('#surface canvas')
+ await live.waitFor()
+ const box2=await live.boundingBox()
+ assert.equal(box2.width,256)
+ assert.equal(box2.height,126)
+ assert.equal(box2.x,512)
+ await page.mouse.click(640,400)
+ await page.waitForFunction(()=>window.events.some(e=>e.op==='click'))
+ const click2=await page.evaluate(()=>window.events.find(e=>e.op==='click'))
+ assert.ok(Math.abs(click2.x-.5)<.01 && Math.abs(click2.y-.5)<.01)
+ await page.evaluate(()=>{
+   const sheet={key:'a'.repeat(36),title:'Test',width:800,height:500,panel:'d'.repeat(36),parentWidth:1600,parentHeight:1000}
+   window.fakeSocket.onmessage({data:JSON.stringify({op:'windows',windows:[sheet]})})
+ })
+ assert.ok(await page.locator('canvas.still').isVisible())
+ assert.ok(await page.locator('#notice').isHidden())
+ assert.ok(await page.locator('#ime').isDisabled())
+ await page.evaluate(()=>document.querySelector('#stop').click())
+ assert.equal(await page.locator('canvas.still').count(),0)
+ console.log(channel,'attach to sheet, parent scale, hit testing, handoff and disconnect OK')
  }finally{await browser.close()}
 }
 test('chrome').then(()=>test('msedge')).catch(e=>{console.error(e.stack);process.exitCode=1})
