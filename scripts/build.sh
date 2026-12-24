@@ -5,11 +5,6 @@ if [[ "$(uname -m)" != arm64 || "$(uname -s)" != Darwin ]]; then
   echo '需要 Apple 芯片 Mac。' >&2
   exit 1
 fi
-: "${ESBUILD:=esbuild}"
-if [[ "$("$ESBUILD" --version)" != 0.28.1 ]]; then
-  echo '需要 esbuild 0.28.1，请参阅 DEVELOPMENT.md。' >&2
-  exit 1
-fi
 work="$(mktemp -d "${TMPDIR:-/tmp}/tabrelay-build.XXXXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 app="$work/stage/TabRelay.app"
@@ -21,7 +16,8 @@ cp LICENSE "$res/TabRelay-LICENSE.txt"
 plutil -lint "$app/Contents/Info.plist"
 cp backend/*.go backend/go.mod backend/go.sum "$work/server/"
 cp backend/ui/{mark.svg,video.html,video.css,app.webmanifest} "$work/server/ui/"
-"$ESBUILD" backend/ui/{device,hevc,video}.js --minify --legal-comments=none --target=chrome110 --outdir="$work/server/ui"
+cp backend/ui/{device,hevc,video}.js "$work/server/ui/"
+
 (
   cd "$work/server"
   export CGO_ENABLED=0 GOARCH=arm64 GOOS=darwin
@@ -48,10 +44,10 @@ codesign --verify --deep --strict --verbose=2 "$app"
 pkgbuild --analyze --root "$work/stage" "$work/components.plist"
 plutil -replace 0.BundleIsRelocatable -bool false "$work/components.plist"
 plutil -replace 0.BundleOverwriteAction -string upgrade "$work/components.plist"
-pkgbuild --root "$work/stage" --identifier io.windowrelay.mac.pkg --version 1.2.2 \
+pkgbuild --root "$work/stage" --identifier io.windowrelay.mac.pkg --version 1.3.5 \
   --component-plist "$work/components.plist" --install-location /Applications \
   --ownership recommended "$work/App.pkg"
 productbuild --distribution scripts/Distribution.xml --package-path "$work" "$work/out.pkg"
-file=dist/TabRelay-1.2.2-macOS-arm64.pkg
+file=dist/TabRelay-1.3.5-macOS-arm64.pkg
 cp "$work/out.pkg" "$file"
 shasum -a 256 "$file"

@@ -51,10 +51,26 @@ final class Page: NSView {
     window.contentView = body
     window.center()
     home()
+    #if !RELAY_TEST
+    if CommandLine.arguments.contains("--login") {
+      let config = NSWorkspace.OpenConfiguration()
+      config.activates = false
+      NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: "/Applications/ChatGPT.app"), configuration: config) { _, _ in }
+    }
+    if AXIsProcessTrusted(), CGPreflightPostEventAccess(), CGPreflightScreenCaptureAccess() {
+      start()
+      if CommandLine.arguments.contains("--background") { return }
+    }
+    #endif
     window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
   }
-  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    window.makeKeyAndOrderFront(nil)
+    return true
+  }
+  var retry: Task<Void, Never>?
   func applicationWillTerminate(_ n: Notification) { stop() }
 
   @discardableResult func label(
@@ -105,13 +121,13 @@ final class Page: NSView {
     label(title, 33, y, 480, 21, 12, .medium, .secondaryLabelColor)
   }
   func home() {
-    header("共享 Codex 窗口", "单个窗口  ·  一个浏览器  ·  局域网或 Tailscale")
+    header("共享 Codex 窗口", "多窗口切换  ·  一个浏览器  ·  局域网或 Tailscale")
     label("准备共享", 33, 133, 480, 25, 17, .semibold)
-    label("在 ChatGPT.app 中登录 Codex，只保留一个未最小化的窗口。开始共享后，配对的浏览器可以查看内容，并操作鼠标和键盘。", 33, 171, 480, 65, 14)
+    label("在 ChatGPT.app 中登录 Codex。共享后，配对的浏览器可查看标题、切换和新建窗口，并操作当前窗口的鼠标和键盘。", 33, 171, 480, 65, 14)
     button("辅助功能设置", 33, 250, 143, #selector(accessibility))
     button("录屏设置", 190, 250, 125, #selector(recording))
     feedback = label(errorMessage, 33, 309, 484, 62, 13, .regular, .systemRed)
-    label("关闭本窗口即停止共享", 33, 402, 270, 22, 12, .regular, .secondaryLabelColor)
+    label("关闭窗口后可继续在后台共享", 33, 402, 270, 22, 12, .regular, .secondaryLabelColor)
     button("开始共享", 380, 394, 137, #selector(start), true)
   }
   func copy(_ value: String) {
@@ -147,7 +163,7 @@ final class Page: NSView {
     code = record["code"] as? String ?? ""
     let busy = record["busy"] as? Bool == true
     let paired = record["paired"] as? Bool == true
-    header(busy ? "浏览器已连接" : "正在共享", busy ? "已允许查看和控制 Codex 窗口" : "使用 Chrome 或 Edge 打开下方任一可达地址。")
+    header(busy ? "浏览器已连接" : "正在共享", busy ? "可切换、新建和控制 Codex 窗口" : "使用 Chrome 或 Edge 打开下方任一可达地址。")
     caption("浏览器地址  ·  监听 0.0.0.0:8787  ·  所有 IPv4 接口", 115)
     let scroll = NSScrollView(frame: NSRect(x: 33, y: 138, width: 484, height: 68))
     scroll.drawsBackground = false
@@ -187,6 +203,7 @@ final class Page: NSView {
   @objc func revoke() { send("revoke") }
   func send(_ cmd: String) { try? input?.write(contentsOf: Data((cmd + "\n").utf8)) }
   @objc func stop() {
+    retry?.cancel()
     guard relay != nil, !stopping else { return }
     stopping = true
     send("stop")
@@ -195,6 +212,7 @@ final class Page: NSView {
     header("正在停止共享", "正在关闭连接和采集进程…")
   }
   @objc func start() {
+    retry?.cancel()
     guard relay == nil else { return }
     func warn(_ text: String) {
       feedback.textColor = .systemRed
@@ -229,7 +247,7 @@ final class Page: NSView {
     stopping = false
     relay = p
     input = stdin.fileHandleForWriting
-    header("正在准备共享", "正在核对当前账号和唯一的 Codex 窗口…")
+    header("正在准备共享", "正在核对账号，连接时自动查找 Codex 窗口…")
     button("取消", 380, 394, 137, #selector(stop))
     let output = stdout.fileHandleForReading
     Task {
@@ -254,6 +272,12 @@ final class Page: NSView {
       code = ""
       fingerprint = ""
       home()
+      if !stopping {
+        retry = Task {
+          do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
+          self.start()
+        }
+      }
     }
   }
 }

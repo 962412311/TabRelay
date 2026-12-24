@@ -22,6 +22,8 @@ import (
 )
 
 type server struct {
+	preferredPID string
+	preferredID  uint32
 	sync.Mutex
 	account, store, code              string
 	client                            device
@@ -81,7 +83,7 @@ func (s *server) control(cmd string) error {
 	s.publish()
 	return nil
 }
-func (s *server) target(ctx context.Context) error {
+func (s *server) target(ctx context.Context, multi bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	number := func(args ...string) string {
@@ -90,7 +92,7 @@ func (s *server) target(ctx context.Context) error {
 			return ""
 		}
 		n, e := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 32)
-		if e != nil || n == 0 {
+		if e != nil || (n == 0 && args[0] != "--check-windows") {
 			return ""
 		}
 		return strconv.FormatUint(n, 10)
@@ -99,11 +101,15 @@ func (s *server) target(ctx context.Context) error {
 	if s.pid == "" {
 		return errors.New("请打开「应用程序」里的 ChatGPT.app，保留一个已登录的 Codex 窗口。")
 	}
-	s.window = number("--check", s.pid)
-	if s.window == "" {
-		return errors.New("请检查 TabRelay 的辅助功能和录屏权限，确保 Codex 只有一个未最小化的窗口，再重启 TabRelay。")
+	if multi {
+		s.window = number("--check-windows", s.pid)
+	} else {
+		s.window = number("--check", s.pid)
 	}
-	s.cursor, _ = exec.CommandContext(ctx, s.capture, "--cursor").Output()
+	if s.window == "" {
+		return errors.New("请检查 TabRelay 的辅助功能和录屏权限，确认 Mac 桌面已解锁，再重启 TabRelay。")
+	}
+
 	return nil
 }
 func dataDirectory() (string, error) {
@@ -159,9 +165,7 @@ func run() error {
 		return errors.New("找不到应用程序目录。")
 	}
 	s := &server{store: filepath.Join(dir, "browser.json"), capture: filepath.Join(filepath.Dir(path), "Capture"), challenges: map[string]challenge{}}
-	if err = s.target(ctx); err != nil {
-		return err
-	}
+	s.cursor, _ = exec.CommandContext(ctx, s.capture, "--cursor").Output()
 	a, err := accountStart(ctx)
 	if err != nil {
 		return unavailable

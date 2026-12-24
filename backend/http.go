@@ -41,7 +41,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	origin := "https://" + r.Host
 	path := r.URL.Path
 	if r.Method == "GET" {
-		if path == "/api/video/h264" || path == "/api/video/h265" {
+		if path == "/api/video/h264" || path == "/api/video/h265" || path == "/api/video/multi/h264" || path == "/api/video/multi/h265" {
 			if r.Header.Get("Origin") != origin {
 				deny(w)
 				return

@@ -74,7 +74,7 @@ func accountStart(ctx context.Context) (*accountClient, error) {
 		}
 	}()
 	if _, e = a.call("initialize", map[string]any{
-		"clientInfo":   map[string]string{"name": "tab_relay", "title": "TabRelay", "version": "1.2.2"},
+		"clientInfo":   map[string]string{"name": "tab_relay", "title": "TabRelay", "version": "1.3.5"},
 		"capabilities": map[string]bool{"experimentalApi": true},
 	}); e != nil {
 		return nil, e

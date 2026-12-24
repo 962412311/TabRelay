@@ -89,7 +89,7 @@ final class Target: @unchecked Sendable {
   let root, window: AXUIElement
   let pointer: VirtualPointer
   let size: CGSize
-  static let invalid = Failure("目标已变更、最小化或有多个窗口，请恢复唯一的 Codex 窗口后重连。")
+  static let invalid = Failure("目标已变更、最小化或被对话框阻挡，请恢复窗口后重新选择。")
   static func locate() throws -> NSRunningApplication? {
     let apps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.codex")
       .filter { !$0.isTerminated }
@@ -110,52 +110,164 @@ final class Target: @unchecked Sendable {
     else { throw invalid }
     return CGRect(origin: origin, size: size)
   }
-  // AX can list unrelated system alerts alongside the single Codex window.
-  // A second document or an unknown window type must never become a target.
-  static func standardIndex(_ roles: [String?]) -> Int? {
-    let candidates = roles.indices.filter { roles[$0] != "AXSystemDialog" }
-    guard candidates.count == 1, let index = candidates.first,
-      roles[index] == "AXStandardWindow" else { return nil }
-    return index
+  struct WindowInfo: Encodable, Equatable {
+    let id: CGWindowID
+    let title: String
+    let width, height: Int
+    let focused: Bool
   }
-  private static func standardWindow(_ root: AXUIElement) -> AXUIElement? {
-    guard let windows = attribute(root, "AXWindows") as? [AXUIElement],
-      let index = standardIndex(windows.map { attribute($0, "AXSubrole") as? String })
-    else { return nil }
-    return windows[index]
-  }
-  init(pid: pid_t, expected: CGWindowID?) throws {
+  private static func application(_ pid: pid_t) throws -> (NSRunningApplication, AXUIElement) {
     guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
       throw Failure("请在系统设置 → 隐私与安全 → 无障碍中允许 TabRelay，然后重新启动应用。")
     }
-    guard let getID, setPoint != nil else { throw Failure("此 macOS 缺少窗口定向事件支持") }
-    guard let running = try Self.locate(), running.processIdentifier == pid else { throw Self.invalid }
-    app = running
-    root = AXUIElementCreateApplication(pid)
+    guard getID != nil, setPoint != nil else { throw Failure("此 macOS 缺少窗口定向事件支持") }
+    guard let app = try locate(), app.processIdentifier == pid else { throw invalid }
+    let root = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(root, 0.35)
+    return (app, root)
+  }
+  private static func windows(_ root: AXUIElement) throws -> [AXUIElement] {
+    guard AXIsProcessTrusted(), CGPreflightPostEventAccess(),
+      let state = CGSessionCopyCurrentDictionary() as? [String: Any],
+      state["kCGSSessionOnConsoleKey"] as? Bool == true,
+      state["CGSSessionScreenIsLocked"] as? Bool != true,
+      let windows = attribute(root, "AXWindows") as? [AXUIElement]
+    else { throw invalid }
+    return windows
+  }
+  private static func eligibleID(_ w: AXUIElement) -> CGWindowID? {
     var id: CGWindowID = 0
-    guard let w = Self.standardWindow(root),
-      getID(w, &id) == .success, id > 0, expected == nil || id == expected
+    guard attribute(w, "AXSubrole") as? String == "AXStandardWindow",
+      attribute(w, "AXMinimized") as? Bool == false,
+      attribute(w, "AXModal") as? Bool != true,
+      (attribute(w, "AXSheets") as? [AXUIElement] ?? []).isEmpty,
+      getID?(w, &id) == .success, id > 0 else { return nil }
+    return id
+  }
+  // Electron may defer exposing web areas until accessibility is enabled.
+  private static func enableWebAreas(_ root: AXUIElement) {
+    for name in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
+      _ = AXUIElementSetAttributeValue(root, name as CFString, kCFBooleanTrue)
+    }
+  }
+  static func prepareTitles(_ pid: pid_t) throws {
+    let (_, root) = try application(pid)
+    _ = try windows(root)
+    enableWebAreas(root)
+  }
+  // Electron names the macOS window "ChatGPT" while its top-level web area
+  // carries the current conversation title. Stop at that document boundary.
+  private static func sessionTitle(_ window: AXUIElement) -> String {
+    var level = [window]
+    var remaining = 40
+    for _ in 0..<12 {
+      var next: [AXUIElement] = []
+      for node in level {
+        remaining -= 1
+        guard remaining >= 0 else { return "" }
+        let role = attribute(node, "AXRole") as? String
+        if role == "AXWebArea" {
+          guard let owner = attribute(node, "AXWindow"), CFEqual(owner, window) else { continue }
+          return attribute(node, "AXTitle") as? String ?? ""
+        }
+        if role == "AXWindow" || role == "AXGroup" || role == "AXScrollArea" || role == "AXSplitGroup" {
+          let children = attribute(node, "AXChildren") as? [AXUIElement] ?? []
+          next.append(contentsOf: children.prefix(max(0,remaining - next.count)))
+        }
+      }
+      if next.isEmpty { break }
+      level = next
+    }
+    return ""
+  }
+  static func label(session: String, fallback: String) -> String {
+    for raw in [session, fallback] {
+      let text = raw.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+      if !text.isEmpty && !["chatgpt", "codex"].contains(text.lowercased()) {
+        return String(text.unicodeScalars.prefix(120))
+      }
+    }
+    return ""
+  }
+  static func catalog(_ pid: pid_t, titles: Bool = false) throws -> [WindowInfo] {
+    let (_, root) = try application(pid)
+    let focused = attribute(root, "AXFocusedWindow")
+    return try windows(root).compactMap { w in
+      guard let id = eligibleID(w), let size = try? bounds(w).size else { return nil }
+      let title = titles ? label(session: sessionTitle(w), fallback: attribute(w, "AXTitle") as? String ?? "") : ""
+      return WindowInfo(id: id, title: title,
+        width: Int(size.width), height: Int(size.height), focused: focused.map { CFEqual($0, w) } ?? false)
+    }.sorted { $0.id < $1.id }
+  }
+  // Never send a global close shortcut. The named window must still belong
+  // to this process and show the same conversation as the confirmation.
+  static func closeButton(_ pid: pid_t, id: CGWindowID, title: String) throws -> AXUIElement {
+    let (app, root) = try application(pid)
+    guard let w = try windows(root).first(where: { eligibleID($0) == id }),
+      let raw = attribute(w, "AXCloseButton"), CFGetTypeID(raw) == AXUIElementGetTypeID()
+    else { throw invalid }
+    let button = raw as! AXUIElement
+    var owner: pid_t = 0
+    guard AXUIElementGetPid(button, &owner) == .success, owner == pid,
+      attribute(button, "AXSubrole") as? String == "AXCloseButton",
+      attribute(button, "AXEnabled") as? Bool == true,
+      let window = attribute(button, "AXWindow"), CFEqual(window, w),
+      label(session: sessionTitle(w), fallback: attribute(w, "AXTitle") as? String ?? "") == title,
+      eligibleID(w) == id, !app.isTerminated else { throw invalid }
+    return button
+  }
+  // This is the only remote menu-bar action. No browser-supplied title,
+  // accelerator, path, URL or process is ever used to find or invoke it.
+  static func newWindow(_ pid: pid_t) throws -> Set<CGWindowID> {
+    let (app, root) = try application(pid)
+    let existing = try windows(root)
+    var ids = Set<CGWindowID>()
+    for w in existing {
+      var id: CGWindowID = 0
+      guard getID?(w, &id) == .success, id != 0,
+        attribute(w, "AXModal") as? Bool != true,
+        (attribute(w, "AXSheets") as? [AXUIElement] ?? []).isEmpty else { throw invalid }
+      ids.insert(id)
+    }
+    guard let bar = attribute(root, "AXMenuBar"),
+      CFGetTypeID(bar) == AXUIElementGetTypeID(),
+      let menus = attribute(bar as! AXUIElement, "AXChildren") as? [AXUIElement]
+    else { throw invalid }
+    let fileNames = ["File", "文件", "檔案", "ファイル"]
+    let titles = ["New Window", "新建窗口", "新視窗", "新增視窗", "新しいウィンドウ"]
+    for menu in menus where fileNames.contains(attribute(menu, "AXTitle") as? String ?? "") {
+      guard let sub = (attribute(menu, "AXChildren") as? [AXUIElement])?.first,
+        let items = attribute(sub, "AXChildren") as? [AXUIElement] else { continue }
+      let matches = items.filter { titles.contains(attribute($0, "AXTitle") as? String ?? "") }
+      var owner: pid_t = 0
+      guard matches.count == 1, let item = matches.first,
+        AXUIElementGetPid(item, &owner) == .success, owner == pid, !app.isTerminated,
+        attribute(item, "AXRole") as? String == "AXMenuItem",
+        attribute(item, "AXEnabled") as? Bool == true else { throw invalid }
+      _ = app.activate(options: [])
+      guard AXUIElementPerformAction(item, "AXPress" as CFString) == .success else { throw invalid }
+      return ids
+    }
+    throw Failure("应用没有可用的「文件 → 新建窗口」菜单。")
+  }
+  init(pid: pid_t, expected: CGWindowID) throws {
+    (app, root) = try Self.application(pid)
+    guard let w = try Self.windows(root).first(where: { candidate in
+      var number: CGWindowID = 0
+      return getID?(candidate, &number) == .success && number == expected
+    }), Self.eligibleID(w) == expected
     else { throw Self.invalid }
     window = w
-    pointer = VirtualPointer(pid: pid, window: id)
+    pointer = VirtualPointer(pid: pid, window: expected)
     size = try Self.bounds(w).size
     _ = try validate()
   }
   func validate() throws -> CGRect {
-    var id: CGWindowID = 0
-    guard !app.isTerminated, AXIsProcessTrusted(), CGPreflightPostEventAccess(),
-      let state = CGSessionCopyCurrentDictionary() as? [String: Any],
-      state["kCGSSessionOnConsoleKey"] as? Bool == true,
-      state["CGSSessionScreenIsLocked"] as? Bool != true,
-      let current = Self.standardWindow(root), CFEqual(current, window),
-      getID?(window, &id) == .success, id == pointer.window,
-      attribute(window, "AXMinimized") as? Bool == false,
-      attribute(window, "AXModal") as? Bool != true,
-      (attribute(window, "AXSheets") as? [AXUIElement] ?? []).isEmpty
+    guard !app.isTerminated, try Self.windows(root).contains(where: { CFEqual($0, window) }),
+      Self.eligibleID(window) == pointer.window
     else { throw Self.invalid }
     let bounds = try Self.bounds(window)
-    guard bounds.size == size else { throw Failure("窗口已调整大小，请重新连接。") }
+    guard bounds.size == size else { throw Failure("窗口大小已变化，需要重新采集。") }
     return bounds
   }
   // Target.handle and all access to the clicked editor run on the input queue.
@@ -207,7 +319,10 @@ final class Target: @unchecked Sendable {
     guard !isFrontWindow() else { return }
     // Only a new click may request activation. AXFrontmost can report
     // success without activating the Chromium window on macOS 27.
-    guard app.activate(options: []) else { throw Failure("系统未允许切换到 Codex。") }
+    // Activate the selected sibling, even if another Codex window is already key.
+    _ = AXUIElementPerformAction(window, "AXRaise" as CFString)
+    _ = AXUIElementSetAttributeValue(window, "AXMain" as CFString, kCFBooleanTrue)
+    guard isFrontWindow() || app.activate(options: []) else { throw Failure("系统未允许切换到 Codex。") }
     for _ in 0..<24 {
       if isFrontWindow() {
         // Allow the web view to process its focus event before a clipboard
@@ -257,7 +372,6 @@ final class Target: @unchecked Sendable {
     case "start":
       releaseSelection()
       let local = CGPoint(x: rect.minX + point.x * rect.width, y: rect.minY + point.y * rect.height)
-      guard selectable(at: local) else { return }
       try prepareClick(rect)
       guard selectable(at: local), isFrontWindow() else { return }
       clickedEditor = editor(at: local)
@@ -282,9 +396,7 @@ final class Target: @unchecked Sendable {
   func prepareAccessibility() {
     guard CACurrentMediaTime() - lastAXRequest > 3 else { return }
     lastAXRequest = CACurrentMediaTime()
-    for name in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
-      _ = AXUIElementSetAttributeValue(root, name as CFString, kCFBooleanTrue)
-    }
+    Self.enableWebAreas(root)
   }
   private var pendingClick: (point: CGPoint, time: Double)?
   private func rememberClick(at point: CGPoint, before: AXUIElement?) {
@@ -334,6 +446,17 @@ final class Target: @unchecked Sendable {
       Thread.sleep(forTimeInterval: 0.012)
     }
     throw Self.noFocus
+  }
+  // Keyboard events are delivered by PID. With siblings, a missing key window
+  // cannot prove which editor would receive the event.
+  private func sendKey(_ code: CGKeyCode, in editor: AXUIElement, shift: Bool = false,
+    command: Bool = false, text: String? = nil) throws {
+    _ = try validate()
+    guard try CFEqual(focusedEditor(), editor) else { throw Self.noFocus }
+    if let focused = element(root, "AXFocusedWindow") {
+      guard CFEqual(focused, window) else { throw Self.noFocus }
+    } else if try Self.windows(root).count != 1 { throw Self.noFocus }
+    try pointer.keyPair(code, shift: shift, command: command, text: text)
   }
   private func selection(_ editor: AXUIElement) -> NSRange? {
     var r = CFRange()
@@ -407,7 +530,7 @@ final class Target: @unchecked Sendable {
       }
       if nativeBreak || restoreBreak {
         guard try CFEqual(focusedEditor(), editor) else { throw Self.noFocus }
-        try pointer.keyPair(36, shift:true)
+        try sendKey(36, in: editor, shift:true)
         try waitForValue(value, in:editor)
         if nativeBreak || change.range == NSRange(location:value.utf16.count,length:0) {
           guard let actual = selection(editor), actual.length == 0 else { throw Self.noFocus }
@@ -577,14 +700,12 @@ final class Target: @unchecked Sendable {
         for c in text {
           guard c.utf16.count <= 20 else { throw Failure("字符过长") }
           if part.utf16.count + c.utf16.count > 20 {
-            try pointer.keyPair(0, text: part)
+            try sendKey(0, in: editor, text: part)
             part = ""
-            _ = try validate()
-            guard try CFEqual(focusedEditor(), editor) else { throw Self.noFocus }
           }
           part.append(c)
         }
-        if !part.isEmpty { try pointer.keyPair(0, text: part) }
+        if !part.isEmpty { try sendKey(0, in: editor, text: part) }
       } else {
         if cmd.key == "SelectAll" {
           lineCaret = nil
@@ -598,7 +719,7 @@ final class Target: @unchecked Sendable {
           if !isFrontWindow() || (history.hasEdits && historyEditor.map({CFEqual($0,editor)}) == true) {
             try edit(editor, text: nil, key: cmd.key)
           } else {
-            try pointer.keyPair(6, shift: cmd.key == "Redo", command: true)
+            try sendKey(6, in: editor, shift: cmd.key == "Redo", command: true)
           }
           return
         }
@@ -615,7 +736,7 @@ final class Target: @unchecked Sendable {
         }
         lineCaret = nil
         if ["Backspace","Delete","Enter","ShiftEnter"].contains(key) { history = EditHistory() }
-        try pointer.keyPair(code, shift: key == "ShiftEnter")
+        try sendKey(code, in: editor, shift: key == "ShiftEnter")
       }
       return
     }

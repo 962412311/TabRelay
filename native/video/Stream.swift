@@ -1,4 +1,6 @@
 import AppKit
+import os
+private let health = Logger(subsystem: "io.windowrelay.mac", category: "capture")
 import Foundation
 import ScreenCaptureKit
 import VideoToolbox
@@ -13,8 +15,10 @@ func fail(_ error: Error) -> Never {
 final class Stream: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Sendable {
   let queue = DispatchQueue(label: "TabRelay.capture", qos: .userInteractive)
   let encoder: Encoder
-  var latest: CVPixelBuffer?
+  var latest, previous: CVPixelBuffer?
+  var budget: VideoBudget
   var busy = false
+  var paused = false
   // AppKit may briefly expand a window's capture bounds to fit a popup.
   // Gate raw samples before posting the secondary click, not encoded frames.
   private var hidingPopup = false
@@ -28,13 +32,16 @@ final class Stream: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Senda
     resumeAfter = mach_absolute_time()
   }
   var sent: UInt32 = 0, seen: UInt32 = 0
-  var outstanding: [UInt32: CFTimeInterval] = [:]
-  init(_ encoder: Encoder) { self.encoder = encoder }
+  var outstanding: [UInt32: (time: CFTimeInterval, bytes: Int)] = [:]
+  init(_ encoder: Encoder) {
+    self.encoder = encoder
+    budget = VideoBudget(maximum: encoder.maximumBitrate)
+  }
   func stream(_ stream: SCStream, didStopWithError error: Error) { fail(error) }
   func stream(
     _ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType
   ) {
-    guard !hidingPopup, type == .screen, sample.isValid,
+    guard !paused, !hidingPopup, type == .screen, sample.isValid,
       let info =
         (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
         as? [[SCStreamFrameInfo: Any]])?.first,
@@ -42,14 +49,20 @@ final class Stream: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Senda
     else { return }
     if let timestamp = info[.displayTime] as? UInt64, timestamp < resumeAfter { return }
     if kind == .idle || kind == .started { return }
-    guard kind == .complete else { fail(Target.invalid) }
+    guard kind == .complete else {
+      if kind == .stopped { fail(Target.invalid) }
+      return
+    }
     guard let image = sample.imageBuffer else { return }
     latest = image
     pump()
   }
   func pump() {
-    guard !busy, sent - seen < 3, let image = latest else { return }
+    guard !busy, sent - seen < 3, budget.canSubmit, let image = latest else { return }
     latest = nil
+    if let previous, identicalPixels(image, previous) { return }
+    previous = image
+    encoder.adjustBitrate(budget.bitrate)
     busy = true
     sent += 1
     do {
@@ -57,7 +70,8 @@ final class Stream: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Senda
         data in
         self.queue.async {
           guard !data.isEmpty else { fail(Failure("硬件编码器未输出有效帧")) }
-          self.outstanding[self.sent] = CACurrentMediaTime()
+          self.outstanding[self.sent] = (CACurrentMediaTime(), data.count)
+          self.budget.sent(bytes: data.count)
           FileHandle.standardOutput.write(data)
           self.busy = false
           self.pump()
@@ -69,16 +83,86 @@ final class Stream: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Senda
     if command.op == "ack" {
       guard command.frame == seen + 1, command.frame <= sent else { fail(Target.invalid) }
       seen = command.frame
-      outstanding.removeValue(forKey: seen)
+      guard let ack = outstanding.removeValue(forKey: seen) else { fail(Target.invalid) }
+      budget.acknowledge(bytes: ack.bytes, sent: ack.time, now: CACurrentMediaTime())
       pump()
       return false
     }
-    guard command.frame > 0 && command.frame == seen,
-      outstanding[seen + 1].map({ CACurrentMediaTime() - $0 < 0.7 }) ?? true
+    guard !paused, command.frame > 0 && command.frame == seen,
+      outstanding[seen + 1].map({ CACurrentMediaTime() - $0.time < 0.7 }) ?? true
     else {
       return false
     }
     return true
+  }
+}
+
+// Keep discovery and menu invocation on one actor. A successful AXPress alone
+// does not identify the new window. Wait for a stable, newly focused target.
+@MainActor final class WindowObserver {
+  struct Update: Encodable {
+    let windows: [Target.WindowInfo]
+    let created: CGWindowID?
+  }
+  let pid: pid_t
+  private var last: [Target.WindowInfo]?
+  init(_ pid: pid_t) { self.pid = pid }
+
+  func publish(_ list: [Target.WindowInfo], created: CGWindowID? = nil) throws {
+    guard list != last || created != nil else { return }
+    var data = try JSONEncoder().encode(Update(windows: list, created: created))
+    data.append(10)
+    FileHandle.standardOutput.write(data)
+    last = list
+  }
+  func create() async {
+    do {
+      let before = try Target.newWindow(pid)
+      var candidate: CGWindowID?
+      for _ in 0..<40 {
+        try await Task.sleep(nanoseconds: 125_000_000)
+        let list = try Target.catalog(pid, titles: true)
+        let fresh = list.filter { !before.contains($0.id) }
+        if fresh.count > 1 { break }
+        if let w = fresh.first, w.focused {
+          if candidate == w.id {
+            try publish(list, created: w.id)
+            return
+          }
+          candidate = w.id
+        } else { candidate = nil }
+      }
+    } catch {
+      FileHandle.standardError.write(Data("无法新建窗口 · \(error)\n".utf8))
+    }
+    try? publish(last ?? [], created: 0)
+  }
+  struct Close: Decodable {
+    let close: CGWindowID
+    let title: String
+  }
+  func close(_ command: Close) {
+    guard last?.contains(where: { $0.id == command.close && $0.title == command.title }) == true,
+      let button = try? Target.closeButton(pid, id: command.close, title: command.title) else { return }
+    // The next catalogue confirms disappearance. Never retry or answer a sheet.
+    _ = AXUIElementPerformAction(button, "AXPress" as CFString)
+  }
+  func run() async throws {
+    try Target.prepareTitles(pid)
+    Task.detached {
+      while let line = readLine() {
+        if line == "create" {
+          await self.create()
+        } else if let request = try? JSONDecoder().decode(Close.self, from: Data(line.utf8)) {
+          await self.close(request)
+        } else { exit(2) }
+      }
+      exit(0)
+    }
+    while true {
+      try publish(Target.catalog(pid, titles: true))
+      try await Task.sleep(nanoseconds: 1_250_000_000)
+    }
   }
 }
 
@@ -95,12 +179,18 @@ final class Stream: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Senda
       guard args.count == 3 || args.count == 5, let pid = pid_t(args[2]), pid > 1 else {
         throw Target.invalid
       }
-      if args[1] == "--check", args.count == 3 {
-        let target = try Target(pid: pid, expected: nil)
+      if ["--check", "--check-windows"].contains(args[1]), args.count == 3 {
+        let list = try Target.catalog(pid)
+        let selected = list.first(where: { $0.focused }) ?? list.first
+        if selected == nil && args[1] == "--check" { throw Target.invalid }
         if !CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess() {
           throw Failure("请在系统设置 → 隐私与安全 → 录屏与系统录音中允许 TabRelay 录屏，重新启动应用后再试。")
         }
-        print(target.pointer.window)
+        print(selected?.id ?? 0)
+        return
+      }
+      if args[1] == "--watch", args.count == 3 {
+        try await WindowObserver(pid).run()
         return
       }
       guard args.count == 5, args[1] == "--stream", let id = CGWindowID(args[3]),
@@ -164,10 +254,27 @@ final class Stream: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Senda
       let input = DispatchQueue(label: "TabRelay.commands", qos: .userInteractive)
       let timer = DispatchSource.makeTimerSource(queue: input)
       timer.schedule(deadline: .now(), repeating: .milliseconds(500))
+      var misses = 0
       timer.setEventHandler {
         target.releaseSelection(ifIdle: true)
         target.checkMenu()
-        do { _ = try target.validate() } catch { target.releaseSelection(); target.dismissMenu(); fail(error) }
+        do {
+          _ = try target.validate()
+          if misses > 0 {
+            health.notice("Window validation recovered")
+            misses = 0
+            output.queue.sync { output.paused = false }
+          }
+        } catch {
+          if misses == 0 {
+            output.queue.sync { output.paused = true; output.latest = nil }
+            target.releaseSelection()
+            target.dismissMenu()
+            health.error("Window validation paused: \(String(describing: error), privacy: .public)")
+          }
+          misses += 1
+          if misses >= 4 { fail(error) }
+        }
       }
       timer.resume()
       DispatchQueue.global(qos: .userInteractive).async {
@@ -178,6 +285,7 @@ final class Stream: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Senda
           else { exit(2) }
           if output.queue.sync(execute: { output.consume(cmd) }) {
             input.sync {
+              guard !output.queue.sync(execute: { output.paused }) else { return }
               let opening = cmd.op == "rightClick"
               if opening { output.queue.sync { output.beginPopup() } }
               defer {

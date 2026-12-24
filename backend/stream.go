@@ -99,7 +99,36 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request, codec string) {
 	s.conn = ws
 	s.publish()
 	s.Unlock()
+	// busy grants this stream exclusive access to the target IDs.
 	ws.SetReadLimit(8192)
+	// While Codex is unavailable, accept only heartbeats. Never buffer input.
+	multi := strings.HasPrefix(codec, "multi/")
+	for s.target(r.Context(), multi) != nil {
+		ws.SetWriteDeadline(time.Now().Add(4 * time.Second))
+		if ws.WriteMessage(websocket.TextMessage, []byte("waiting")) != nil {
+			return
+		}
+		ws.SetReadDeadline(time.Now().Add(20 * time.Second))
+		kind, data, err := ws.ReadMessage()
+		var ping command
+		if err != nil || kind != websocket.TextMessage || json.Unmarshal(data, &ping) != nil || ping.Op != "ping" || time.Now().Unix() >= expires {
+			return
+		}
+		if ws.WriteMessage(websocket.TextMessage, []byte("pong")) != nil {
+			return
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	s.Lock()
+	valid := !s.closing && s.authorized(r)
+	s.Unlock()
+	if !valid {
+		return
+	}
+	if multi {
+		s.multi(ws, strings.TrimPrefix(codec, "multi/"), expires)
+		return
+	}
 	cmd := exec.Command(s.capture, "--stream", s.pid, s.window, codec)
 	in, e := cmd.StdinPipe()
 	if e != nil {
@@ -168,7 +197,7 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request, codec string) {
 	enc := json.NewEncoder(in)
 	enc.SetEscapeHTML(false)
 	for {
-		ws.SetReadDeadline(time.Now().Add(7 * time.Second))
+		ws.SetReadDeadline(time.Now().Add(20 * time.Second))
 		kind, data, e := ws.ReadMessage()
 		if e != nil || kind != websocket.TextMessage || !utf8.Valid(data) || time.Now().Unix() >= expires {
 			return

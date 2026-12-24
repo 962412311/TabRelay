@@ -14,53 +14,78 @@
   <script defer src="/video.js"></script>
 </head>
 <body>
-  <header id="hud">
-    <div id="identity">
-      <span id="state" role="status">未连接</span>
+  <div id="windowNotice" class="glass" role="status" hidden></div>
+  <button id="indicator" aria-label="显示或隐藏工具栏" aria-controls="hud" aria-describedby="state" title="未连接">
+    <span id="state" role="status">未连接</span>
+  </button>
+  <header id="hud" class="compact">
+    <nav id="windows" hidden aria-label="Codex 窗口">
+      <div id="rail" class="glass"><div id="tabs" role="group" aria-label="切换窗口"></div></div>
+      <button id="createWindow" class="glass" aria-label="新建窗口" disabled title="在 Mac 上新建 Codex 窗口"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3.5v17M3.5 12h17"/></svg></button>
+    </nav>
+    <div id="tools">
+      <button id="toggleHud" class="glass" aria-controls="details" aria-expanded="false" aria-label="连接管理" title="连接管理">
+        <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M3 7h3m5 0h10M3 17h10m5 0h3M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0ZM18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z"/></svg>
+      </button>
+      <button id="stop" class="glass" disabled aria-label="断开连接" title="断开连接">
+        <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path/></svg>
+      </button>
     </div>
-    <div id="summary">
-      <span id="stats">
-        <span title="浏览器中视频可视区域的实际像素，不含留边">显示 <span id="displaySize">—</span></span>
-        <span title="Mac 发来的视频帧可见尺寸">传输 <span id="streamSize">—</span></span>
-      </span>
-      <div id="vitals">
-        <span title="浏览器到 Mac 服务的 WebSocket 往返时间">
-          <svg width="16" height="14" viewBox="0 0 16 14" aria-hidden="true"><path d="M1 7h3l2-5 4 10 2-5h3"/></svg>
-          <span id="rtt">—</span> ms
-        </span>
-        <span title="每秒绘制的新视频帧数，静止时可能为 0"><span id="fps">—</span> FPS</span>
+    <div id="details" class="glass" role="region" aria-label="连接管理">
+      <div class="panelHead">
+        <strong>连接管理</strong>
+        <span id="duration" title="当前连接时长">—</span>
+        <button id="reconnect" aria-label="重新连接" title="重新连接"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M20 10a8.3 8.3 0 1 0-1.8 7M20 4v6h-6"/></svg></button>
+        <button id="closePanel" aria-label="收起连接管理" title="收起 (Esc)"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
       </div>
-    </div>
-    <div id="actions">
-      <select id="codec" aria-label="视频编码" title="切换视频编码">
-        <option value="h264">H.264</option>
-        <option value="h265">H.265</option>
-      </select>
-      <select id="scale" disabled aria-label="画面缩放">
-        <option value="fit">适应</option>
-        <option value="width">适宽</option>
-        <option value="1">100%</option>
-        <option value="1.25">125%</option>
-        <option value="1.5">150%</option>
-        <option value="2">200%</option>
-      </select>
-      <button id="control" aria-pressed="false" disabled>接管</button>
-      <button id="stop" disabled>断开</button>
-    </div>
-    <button id="toggleHud" aria-controls="details actions stats" aria-expanded="true" aria-label="收起控制栏" title="收起控制栏">
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 10 5-5 5 5"/></svg>
-    </button>
-    <div id="details">
-      <dl id="quality" aria-label="实时连接信息">
-        <div title="视频数据接收速率，不含网络协议开销"><dt>码率</dt><dd id="bitrate">—</dd></div>
-        <div title="相邻两次往返延迟之差的滚动平均"><dt>延迟抖动</dt><dd id="jitter">—</dd></div>
-        <div title="从收到视频到解码输出的平均耗时，含排队"><dt>解码</dt><dd id="decode">—</dd></div>
-        <div title="从操作到绘制随后收到的首帧，不能确认该帧已包含操作结果"><dt>操作后首帧</dt><dd id="response">—</dd></div>
-        <div title="已绘制帧数 / 已接收帧数"><dt>绘制 / 收到</dt><dd id="frames">—</dd></div>
-        <div title="已收到的视频序号中缺失的帧，不含 Mac 编码前跳过的采集帧"><dt>视频缺帧</dt><dd id="missing">—</dd></div>
-        <div title="本次连接中往返超过 2 秒的心跳比例，包含迟到的回复"><dt>心跳超时</dt><dd id="timeouts">—</dd></div>
-        <div title="WSS 通过 TCP 传输，浏览器无法测量底层网络丢包率"><dt>网络丢包率</dt><dd>不可测</dd></div>
-      </dl>
+      <div class="endpoint"><span id="host"></span><span id="transport">WSS</span></div>
+      <div id="actions">
+        <label><span class="caption">视频编码</span><span class="field"><select id="codec" aria-label="视频编码" title="切换视频编码">
+          <option value="h264">H.264</option>
+          <option value="h265">H.265</option>
+        </select>
+          <svg aria-hidden="true" viewBox="0 0 12 16"><path d="M1 6 6 1.5 11 6M1 10l5 4.5 5-4.5"/></svg>
+        </span></label>
+        <label><span class="caption">画面缩放</span><span class="field"><select id="scale" disabled aria-label="画面缩放">
+          <option value="fit">适应窗口</option>
+          <option value="width">适应宽度</option>
+          <option value="1">100%</option>
+          <option value="1.25">125%</option>
+          <option value="1.5">150%</option>
+          <option value="2">200%</option>
+        </select>
+          <svg aria-hidden="true" viewBox="0 0 12 16"><path d="M1 6 6 1.5 11 6M1 10l5 4.5 5-4.5"/></svg>
+        </span></label>
+      </div>
+      <label id="retryPref">自动重连<input type="checkbox" id="autoRetry" checked aria-label="断线自动重连"></label>
+      <div id="liveStats">
+        <div class="sectionTitle">连接质量<span id="latency"></span></div>
+        <div id="trend" title="最近 30 次心跳的往返延迟，纵轴随样本调整">
+          <span>往返延迟<b><span id="rtt">—</span> ms</b></span>
+          <svg viewBox="0 0 234 40" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M0 20H234" stroke-dasharray="3 5" opacity=".22"/>
+            <polyline id="history" points=""/><circle id="latest" r="3" cx="230" cy="20" opacity="0"/>
+          </svg>
+          <span title="每秒绘制的新视频帧数，静止时可能为 0">帧率<b><span id="fps">—</span> FPS</b></span>
+        </div>
+      </div>
+      <details id="diagnostics">
+        <summary>详细统计<svg viewBox="0 0 12 14" aria-hidden="true"><path d="m4 2 5 5-5 5"/></svg></summary>
+      <span id="stats">
+        <span title="浏览器中视频可视区域的实际像素，不含留边">显示尺寸 <span id="displaySize">—</span></span>
+        <span title="Mac 发来的视频帧可见尺寸">传输尺寸 <span id="streamSize">—</span></span>
+      </span>
+        <dl id="quality" aria-label="实时连接信息">
+          <div title="视频数据接收速率，不含网络协议开销"><dt>码率</dt><dd id="bitrate">—</dd></div>
+          <div title="相邻两次往返延迟之差的滚动平均"><dt>延迟抖动</dt><dd id="jitter">—</dd></div>
+          <div title="从收到视频到解码输出的平均耗时，含排队"><dt>解码</dt><dd id="decode">—</dd></div>
+          <div title="从操作到绘制随后收到的首帧，不能确认该帧已包含操作结果"><dt>操作后首帧</dt><dd id="response">—</dd></div>
+          <div title="已绘制帧数 / 已接收帧数"><dt>绘制 / 收到</dt><dd id="frames">—</dd></div>
+          <div title="已收到的视频序号中缺失的帧，不含 Mac 编码前跳过的采集帧"><dt>视频缺帧</dt><dd id="missing">—</dd></div>
+          <div title="本次连接中往返超过 2 秒的心跳比例，包含迟到的回复"><dt>心跳超时</dt><dd id="timeouts">—</dd></div>
+          <div title="最近最多 30 次已收到回复的心跳，按往返时间计算"><dt>平均延迟</dt><dd id="avgRtt">—</dd></div>
+        </dl>
+      <div class="sectionTitle">流量统计<span>本浏览器累计</span></div>
       <dl id="traffic" aria-label="视频连接流量" title="按浏览器收发的 WebSocket 消息字节统计，含控制与心跳，不含协议开销。累计值保存在当前浏览器。">
         <div><dt>实时下行</dt><dd id="downRate">—</dd></div>
         <div><dt>实时上行</dt><dd id="upRate">—</dd></div>
@@ -69,17 +94,25 @@
         <div id="trafficSummary">
           <dt id="totalLabel">累计流量</dt>
           <dd id="trafficTotal">—</dd>
-          <dd><button type="button" id="resetTraffic" title="清零本浏览器的累计上下行流量" aria-label="清零累计流量">清零</button></dd>
+          <dd><button type="button" id="resetTraffic" title="清零本浏览器的累计上下行流量" aria-label="清零累计流量"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3.5 9A9 9 0 1 1 4 16M3.5 3.5V9H9"/><ellipse cx="12" cy="12" rx="2.6" ry="4"/></svg></button></dd>
         </div>
       </dl>
+      </details>
     </div>
   </header>
+  <dialog id="picker" class="glass"><div id="choices" role="listbox"></div></dialog>
+  <dialog id="confirmClose" class="glass" aria-labelledby="closeTitle" aria-describedby="closeText">
+    <h2 id="closeTitle">关闭 Mac 上的窗口？</h2>
+    <p id="closeName" dir="auto"></p>
+    <p id="closeText">这会关闭对应的 Codex 窗口。请先确认没有未保存的内容。</p>
+    <div><button id="cancelClose" autofocus>取消</button><button id="acceptClose">关闭窗口</button></div>
+  </dialog>
   <main id="stage">
-    <section id="notice">
+    <section id="notice" class="glass">
       <p id="message" role="status">正在连接 Mac…</p>
       <form id="join" hidden>
         <input id="code" aria-label="配对码" placeholder="一次性配对码" maxlength="20" autocomplete="off" spellcheck="false" required>
-        <button type="submit">配对</button>
+        <button type="submit" aria-label="配对" title="配对"><svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
       </form>
     </section>
     <div id="surface" hidden>

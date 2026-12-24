@@ -24,8 +24,18 @@ final class Encoder {
   let hevc: Bool
   let hardware: Bool
   let lowDelay: Bool
+  let maximumBitrate: Int
+  private var appliedBitrate: Int
+  func adjustBitrate(_ bitrate: Int) {
+    guard bitrate != appliedBitrate else { return }
+    // Some hardware ignores runtime rate changes. Keep byte pacing active.
+    if VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate,
+      value: NSNumber(value: bitrate)) == noErr { appliedBitrate = bitrate }
+  }
   init(width: Int, height: Int, hevc: Bool) throws {
     self.hevc = hevc
+    maximumBitrate = max(1_500_000, width * height * (hevc ? 3 : 4))
+    appliedBitrate = maximumBitrate
     var encoder: VTCompressionSession?
     var spec = [
       kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true,
@@ -51,7 +61,7 @@ final class Encoder {
       kVTCompressionPropertyKey_AllowFrameReordering: false,
       kVTCompressionPropertyKey_ExpectedFrameRate: 30,
       kVTCompressionPropertyKey_MaxKeyFrameInterval: 120,
-      kVTCompressionPropertyKey_AverageBitRate: max(1_500_000, width * height * (hevc ? 3 : 4)),
+      kVTCompressionPropertyKey_AverageBitRate: maximumBitrate,
       kVTCompressionPropertyKey_ProfileLevel: hevc
         ? kVTProfileLevel_HEVC_Main_AutoLevel : kVTProfileLevel_H264_High_AutoLevel,
     ]
@@ -138,4 +148,71 @@ final class Encoder {
         output(packet)
       }, "提交视频帧")
   }
+}
+
+// Feedback includes transport and browser decode/paint time. Compare with a
+// recent floor so a long but stable path does not look like growing queues.
+struct VideoBudget {
+  let maximum: Int
+  private(set) var bitrate: Int
+  private(set) var inFlight = 0
+  private var samples: [(time: Double, rtt: Double)] = []
+  private var slow = 0, fast = 0
+  private var lastChange = -Double.infinity
+  private var baseline = 0.025
+
+  init(maximum: Int) {
+    self.maximum = maximum
+    bitrate = maximum
+  }
+  var byteLimit: Int {
+    min(4 * 1024 * 1024, max(32 * 1024, Int(Double(bitrate) / 8 * (baseline + 0.05))))
+  }
+  // Always allow an empty pipeline to send a full keyframe.
+  var canSubmit: Bool { inFlight < byteLimit }
+  mutating func sent(bytes: Int) { inFlight += bytes }
+  mutating func acknowledge(bytes: Int, sent: Double, now: Double) {
+    inFlight -= bytes
+    let delay = max(0, now - sent)
+    if let last = samples.last, now - last.time > 1 { slow = 0; fast = 0 }
+    samples.removeAll { now - $0.time > 10 }
+    samples.append((now, delay))
+    baseline = samples.map(\.rtt).min() ?? delay
+    let extra = delay - baseline
+    slow = extra > 0.045 ? slow + 1 : 0
+    fast = extra < 0.015 ? fast + 1 : 0
+    if slow >= 3 && now - lastChange >= max(0.35, delay) {
+      bitrate = max(min(maximum, 750_000), bitrate * 4 / 5)
+      lastChange = now
+      slow = 0
+    } else if fast >= 8 && bitrate < maximum && now - lastChange >= 1 {
+      bitrate = min(maximum, bitrate + bitrate / 8)
+      lastChange = now
+      fast = 0
+    }
+  }
+}
+
+// Compare visible NV12 samples, including chroma. Padding may vary on a
+// static desktop. A failed lock or unfamiliar layout always sends the frame.
+func identicalPixels(_ a: CVPixelBuffer, _ b: CVPixelBuffer) -> Bool {
+  guard a !== b, CVPixelBufferGetPixelFormatType(a) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+    CVPixelBufferGetPixelFormatType(a) == CVPixelBufferGetPixelFormatType(b),
+    CVPixelBufferGetPlaneCount(a) == 2, CVPixelBufferGetPlaneCount(b) == 2,
+    CVPixelBufferLockBaseAddress(a, .readOnly) == kCVReturnSuccess else { return false }
+  defer { CVPixelBufferUnlockBaseAddress(a, .readOnly) }
+  guard CVPixelBufferLockBaseAddress(b, .readOnly) == kCVReturnSuccess else { return false }
+  defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+  for i in 0..<2 {
+    let width = CVPixelBufferGetWidthOfPlane(a, i), rows = CVPixelBufferGetHeightOfPlane(a, i)
+    let bytes = width * (i + 1)
+    let sa = CVPixelBufferGetBytesPerRowOfPlane(a, i), sb = CVPixelBufferGetBytesPerRowOfPlane(b, i)
+    guard width == CVPixelBufferGetWidthOfPlane(b, i), rows == CVPixelBufferGetHeightOfPlane(b, i),
+      bytes <= min(sa, sb), let pa = CVPixelBufferGetBaseAddressOfPlane(a, i),
+      let pb = CVPixelBufferGetBaseAddressOfPlane(b, i) else { return false }
+    for row in 0..<rows {
+      if memcmp(pa.advanced(by: row * sa), pb.advanced(by: row * sb), bytes) != 0 { return false }
+    }
+  }
+  return true
 }

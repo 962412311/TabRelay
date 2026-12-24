@@ -4,14 +4,14 @@ import AppKit
 @main struct Probe {
   static func main() throws {
     NSApplication.shared.setActivationPolicy(.accessory)
-    let main = "AXStandardWindow", alert = "AXSystemDialog"
-    precondition(Target.standardIndex([alert, alert, main]) == 2)
-    precondition(Target.standardIndex([main, alert]) == 0)
-    precondition(Target.standardIndex([main]) == 0)
-    precondition(Target.standardIndex([main, main, alert]) == nil)
-    precondition(Target.standardIndex([alert]) == nil)
-    precondition(Target.standardIndex([nil, main]) == nil)
-    precondition(Target.standardIndex([]) == nil)
+    // Multiple eligible windows can coexist. Check the same caption used by
+    // the catalog and the native close confirmation before sending any input.
+    precondition(Target.label(session: "  会话\n 一  ", fallback: "窗口") == "会话 一")
+    precondition(Target.label(session: " CoDeX ", fallback: "测试  窗口") == "测试 窗口")
+    precondition(Target.label(session: "ChatGPT", fallback: "codex") == "")
+    precondition(Target.label(session: "", fallback: " \t ") == "")
+    let longTitle = String(repeating: "🌿", count: 121)
+    precondition(Target.label(session: longTitle, fallback: "") == String(longTitle.prefix(120)))
     let w = NSWindow(
       contentRect: .init(x: 170, y: 200, width: 600, height: 400),
       styleMask: [.borderless], backing: .buffered, defer: false)
@@ -71,6 +71,6 @@ import AppKit
     _ = history.replay("🌿",redo:false)
     history.record(before:first,after:start)
     precondition(history.replay(start.value!,redo:true)==nil)
-    print("AppKit window, coordinates, UTF-16 edits and background undo/redo OK")
+    print("Session titles, AppKit window, coordinates, UTF-16 edits and background undo/redo OK")
   }
 }

@@ -35,6 +35,7 @@ async function smoke(channel) {
     const send=WebSocket.prototype.send
     WebSocket.prototype.send=function(str){
       if(!['ack','ping'].includes(JSON.parse(str).op))throw Error('unexpected input')
+      window.testSocket=this
       send.call(this,str)
     }
   })
@@ -60,11 +61,15 @@ async function smoke(channel) {
     })
   }
   const res=await ready('h264')
+  await page.evaluate(()=>window.testSocket.close())
+  await page.waitForSelector('#notice')
+  assert.deepEqual(await ready('h264'),res)
   assert.ok(res[0]>100&&res[1]>100)
+  await page.mouse.move(110,4)
   await page.locator('#toggleHud').click()
   assert.deepEqual(await ready('h264'),res)
-  await page.locator('#toggleHud').click()
-  await page.selectOption('#codec','h265')
+  await page.click('#codec')
+  await page.click('#choices [value=h265]')
   assert.deepEqual(await ready('h265'),res)
   await page.reload()
   assert.deepEqual(await ready('h265'),res)
@@ -72,8 +77,10 @@ async function smoke(channel) {
     const saved=JSON.parse(localStorage.getItem('windowrelay.traffic'))
     return saved?.down>1e9 && saved.up>2e9
   })
+  await page.mouse.move(110,4)
   await page.locator('#stop').click()
-  await page.waitForTimeout(700)
+  await page.waitForTimeout(1200)
+  assert.equal(await page.locator('#state').textContent(),'未连接')
   await context.clearCookies()
   await page.reload()
   await ready('h265')
